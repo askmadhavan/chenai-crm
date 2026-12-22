@@ -1,0 +1,17 @@
+# dependencies & build output
+node_modules/
+client/dist/
+
+# live data: client database and the encryption key for portal logins — never commit
+data/
+*.db
+*.db-shm
+*.db-wal
+secret.key
+
+# local env / editor / OS
+.env
+.env.*
+.DS_Store
+.taste-skill/
+*.log

@@ -1,0 +1,42 @@
+{
+  "name": "earendil-crm",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Earendil CRM – task & client compliance management",
+  "scripts": {
+    "dev": "node --watch-path=server server/index.ts & vite --config client/vite.config.ts",
+    "dev:server": "node --watch-path=server server/index.ts",
+    "dev:client": "vite --config client/vite.config.ts",
+    "build": "vite build --config client/vite.config.ts",
+    "start": "NODE_ENV=production node server/index.ts",
+    "seed": "node server/seed.ts",
+    "test": "node --test server/tests/*.test.ts",
+    "typecheck": "tsc -p client/tsconfig.json --noEmit"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "exceljs": "^4.4.0",
+    "express": "^5.3.0",
+    "imapflow": "^2.15.0",
+    "mailparser": "^3.15.5",
+    "multer": "^2.5.0",
+    "nodemailer": "^10.6.7"
+  },
+  "devDependencies": {
+    "@tanstack/react-query": "^5.108.7",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "lucide-react": "^1.93.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.7",
+    "sonner": "^2.0.8",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.4"
+  }
+}
