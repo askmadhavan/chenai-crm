@@ -690,12 +690,15 @@ function ImportComplianceModal({
   const [fy, setFy] = useState(defaultFy);
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<any | null>(null);
+  // picks for unmapped sheet values: "itemKey|raw text" -> standard value
+  const [picks, setPicks] = useState<Record<string, string>>({});
 
   useEffect(() => {
     if (open) {
       setFy(defaultFy);
       setFile(null);
       setPreview(null);
+      setPicks({});
     }
   }, [open, defaultFy]);
 
@@ -710,6 +713,7 @@ function ImportComplianceModal({
     onSuccess: (res, dryRun) => {
       if (dryRun) {
         setPreview(res);
+        setPicks({});
       } else {
         toast.success(`Imported ${res.rows} rows (${res.created} created, ${res.matched} matched)`);
         onImported();
@@ -718,6 +722,37 @@ function ImportComplianceModal({
     },
     onError: (e: Error) => toast.error(e.message),
   });
+
+  const saveMappings = useMutation({
+    mutationFn: () => {
+      const mappings: Record<string, Record<string, string>> = {};
+      for (const [k, v] of Object.entries(picks)) {
+        if (!v) continue;
+        const i = k.indexOf('|');
+        (mappings[k.slice(0, i)] ??= {})[k.slice(i + 1)] = v;
+      }
+      return api('/excel/status-mappings', { method: 'PUT', body: { mappings } });
+    },
+    onSuccess: () => {
+      toast.success('Mappings saved. Preview refreshed.');
+      runImport.mutate(true);
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const itemDefs = new Map((meta?.complianceItems || []).map((i) => [i.key, i]));
+  const unmappedRows: { key: string; label: string; raw: string; count: number; values: string[] }[] = Object.entries(
+    (preview?.unmapped || {}) as Record<string, Record<string, number>>,
+  ).flatMap(([key, vals]) =>
+    Object.entries(vals).map(([raw, count]) => ({
+      key,
+      label: itemDefs.get(key)?.label || key,
+      raw,
+      count,
+      values: itemDefs.get(key)?.values || [],
+    })),
+  );
+  const pickedCount = Object.values(picks).filter(Boolean).length;
 
   return (
     <Modal
@@ -795,12 +830,61 @@ function ImportComplianceModal({
               {preview.errors?.length > 0 && (
                 <div className="callout warn">{preview.errors.join(' ')}</div>
               )}
-              {Object.keys(preview.unmapped || {}).length > 0 && (
-                <div className="small">
-                  <strong>Unmapped cell values (kept in remarks):</strong>{' '}
-                  {Object.entries(preview.unmapped)
-                    .map(([k, m]: any) => `${k}: ${Object.keys(m).join(', ')}`)
-                    .join(' · ')}
+              {unmappedRows.length > 0 && (
+                <div className="stack-sm">
+                  <div className="small">
+                    <strong>{unmappedRows.length} sheet values have no standard status yet.</strong> Unless you map them they import
+                    as blank, with the original text kept in remarks. Mappings are saved and reused for future imports.
+                  </div>
+                  <div className="table-wrap" style={{ maxHeight: 280 }}>
+                    <table className="t">
+                      <thead>
+                        <tr>
+                          <th>Column</th>
+                          <th>Text in sheet</th>
+                          <th style={{ textAlign: 'right' }}>Cells</th>
+                          <th>Map to</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {unmappedRows.map((r) => {
+                          const k = `${r.key}|${r.raw}`;
+                          return (
+                            <tr key={k}>
+                              <td>{r.label}</td>
+                              <td className="mono" title={r.raw}>{r.raw}</td>
+                              <td style={{ textAlign: 'right' }}>{r.count}</td>
+                              <td>
+                                <select
+                                  className="input sm"
+                                  aria-label={`Map "${r.raw}" in ${r.label}`}
+                                  value={picks[k] || ''}
+                                  onChange={(e) => setPicks((p) => ({ ...p, [k]: e.target.value }))}
+                                >
+                                  <option value="">Leave blank (keep in remarks)</option>
+                                  {r.values.map((v) => (
+                                    <option key={v} value={v}>
+                                      {v}
+                                    </option>
+                                  ))}
+                                </select>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div>
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={!pickedCount || saveMappings.isPending || runImport.isPending}
+                      onClick={() => saveMappings.mutate()}
+                    >
+                      Save {pickedCount || ''} mapping{pickedCount === 1 ? '' : 's'} & refresh preview
+                    </button>
+                  </div>
                 </div>
               )}
               {Object.keys(preview.unknown_users || {}).length > 0 && (

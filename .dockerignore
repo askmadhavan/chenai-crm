@@ -1,0 +1,11 @@
+node_modules
+client/dist
+data
+.vercel
+.git
+*.db
+*.db-*
+secret.key
+.env
+.env.*
+*.pdf

@@ -1,0 +1,26 @@
+# Production: the CRM behind Caddy, which gets and renews the HTTPS certificate automatically.
+# 1. Point your domain's DNS A record at this server.  2. cp deploy/.env.example deploy/.env and fill it in.
+# 3. docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
+services:
+  crm:
+    build: ..
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      CRM_DATA_DIR: /data
+      CRM_TRUST_PROXY: "1"
+    volumes:
+      - crm-data:/data
+  caddy:
+    image: caddy:2.8
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      CRM_DOMAIN: ${CRM_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    depends_on: [crm]
+volumes:
+  crm-data:
+  caddy-data:

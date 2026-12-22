@@ -1,0 +1,7 @@
+{$CRM_DOMAIN} {
+	encode gzip
+	request_body {
+		max_size 16MB
+	}
+	reverse_proxy crm:4000
+}

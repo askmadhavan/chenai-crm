@@ -55,9 +55,40 @@ Demo accounts (password `Demo@1234` unless you set `CRM_DEMO_PASSWORD`):
   polling are off.
 - **Uploads up to 4.5 MB** (Vercel's request-size limit) for the Excel import.
 
-### Going to production
+## Going to production
 
-For real use, run the long-lived server (`npm run build && npm start`) on a VM or container with a persistent disk,
-and set `CRM_ENCRYPTION_KEY` (32 bytes, base64) so encrypted portal logins survive redeploys. Keep `data/`
-(database and `secret.key`) out of Git and backed up. A persistent Vercel deployment would need the database
-moved to a hosted service (for example Turso/libSQL or Postgres).
+The Vercel demo resets its data. For real client data, run the long-lived server with a persistent disk.
+
+### With Docker (recommended)
+
+On any Linux VM with Docker and a domain pointed at it:
+
+```bash
+cp deploy/.env.example deploy/.env        # fill in domain, first admin, CRM_ENCRYPTION_KEY
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
+```
+
+Caddy serves the app on HTTPS with an automatic certificate. The database and key live in the `crm-data` volume.
+
+**Keep `CRM_ENCRYPTION_KEY` somewhere safe outside the server.** Without it, stored portal logins cannot be decrypted.
+
+### Backups
+
+```bash
+docker compose -f deploy/docker-compose.yml exec crm node scripts/backup.ts   # in Docker
+npm run backup                                                                # without Docker
+```
+
+Each run writes a consistent, integrity-checked copy to `data/backups/` (safe while the server is running) and keeps the
+latest 30. Schedule it daily with cron, and copy the backups folder off the server.
+
+### Without Docker
+
+`npm ci && npm run build && npm start` on Node.js 24+, with `CRM_ENCRYPTION_KEY` set and `data/` on a disk that is backed up.
+Put it behind an HTTPS reverse proxy and set `CRM_TRUST_PROXY=1`.
+
+## Migrating the existing compliance sheet
+
+Compliance dashboard → **Import** → choose FY 2025-26 and `Compliance_Dash_board.xlsx` → **Preview mapping**.
+The preview lists every free-text status that has no standard value. Pick a value for each and save. Mappings are
+stored and reused, so the next preview (and any later import) applies them. Import only when the preview is clean.

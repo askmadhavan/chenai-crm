@@ -253,3 +253,45 @@ test('full lead-to-payment flow with automation', async () => {
   const xo = await fetch(`${BASE}/leads`, { method: 'POST', headers: { 'Content-Type': 'application/json', cookie, origin: 'https://evil.example' }, body: '{"name":"x"}' });
   assert.equal(xo.status, 403);
 });
+
+test('migration: unmapped sheet values can be mapped and are reused', async () => {
+  const { default: ExcelJS } = await import('exceljs');
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet('Accounting 25-26');
+  ws.addRow(['S.No', 'Client', 'Entity', 'INC-20A', 'Remarks']);
+  ws.addRow([1, 'Mapping Test Pvt Ltd', 'Private Limited', 'acct opened, photo pending', 'no response / will send']);
+  ws.addRow([2, 'Mapping Two Pvt Ltd', 'Private Limited', 'filed', '']);
+  const buf = Buffer.from(await wb.xlsx.writeBuffer());
+  const upload = async (dry: boolean) => {
+    const fd = new FormData();
+    fd.append('file', new Blob([buf]), 'tracker.xlsx');
+    fd.append('fy', '2025-26');
+    fd.append('dry_run', String(dry));
+    const r = await fetch(BASE + '/excel/import/compliance', { method: 'POST', headers: { cookie }, body: fd });
+    const data = await r.json();
+    assert.equal(r.status, 200, JSON.stringify(data));
+    return data;
+  };
+
+  let rep = await upload(true);
+  assert.deepEqual(Object.keys(rep.unmapped.inc20a), ['acct opened, photo pending']);
+
+  // invalid value rejected; valid one saved
+  const bad = await api('PUT', '/excel/status-mappings', { mappings: { inc20a: { 'acct opened, photo pending': 'Paid' } } });
+  assert.equal(bad.status, 400);
+  const saved = await ok('PUT', '/excel/status-mappings', { mappings: { inc20a: { 'Acct opened,  Photo pending': 'Only bank statement collected' } } });
+  assert.equal(saved.inc20a['acct opened, photo pending'], 'Only bank statement collected');
+
+  rep = await upload(true);
+  assert.equal(rep.unmapped.inc20a, undefined);
+  rep = await upload(false);
+  assert.equal(rep.created, 2);
+
+  const dash = await ok('GET', '/dashboards/compliance?fy=2025-26&q=Mapping%20Test');
+  const row = dash.rows.find((r: any) => r.name === 'Mapping Test Pvt Ltd');
+  assert.equal(row.cells.inc20a.value, 'Only bank statement collected');
+
+  // clearing a mapping
+  const cleared = await ok('PUT', '/excel/status-mappings', { mappings: { inc20a: { 'acct opened, photo pending': null } } });
+  assert.equal(cleared.inc20a, undefined);
+});

@@ -2,7 +2,7 @@
 import { Router } from 'express';
 import multer from 'multer';
 import ExcelJS from 'exceljs';
-import { all, get, insert, run, tx } from '../db.ts';
+import { all, get, getSetting, insert, run, setSetting, tx } from '../db.ts';
 import { bad, can, requireAuth, requirePerm } from '../http.ts';
 import { COMPLIANCE_ITEMS, ENTITY_TYPES, STATUS_SYNONYMS, itemApplies } from '../constants.ts';
 import { audit, encrypt } from '../services/security.ts';
@@ -123,12 +123,44 @@ function guessEntity(name: string, raw?: string) {
   return 'Private Limited';
 }
 
-function mapValue(key: string, raw: string): { value: string | null; extra?: string; unmapped?: boolean } {
+// ---------- status mappings agreed with the firm (open point 1 in section 9) ----------
+// { itemKey: { "lower-cased sheet text": "Standard value" } }; checked before the built-in synonyms.
+type Mappings = Record<string, Record<string, string>>;
+const normRaw = (raw: string) => raw.toLowerCase().replace(/\s+/g, ' ').trim();
+const customMappings = () => getSetting<Mappings>('status_mappings', {});
+
+excel.get('/status-mappings', requirePerm('import'), (_req, res) => res.json(customMappings()));
+excel.put('/status-mappings', requirePerm('import'), (req, res) => {
+  const body = req.body?.mappings;
+  if (!body || typeof body !== 'object') throw bad('mappings is required');
+  const next = customMappings();
+  let changed = 0;
+  for (const [key, vals] of Object.entries(body as Record<string, Record<string, string | null>>)) {
+    const item = COMPLIANCE_ITEMS.find((i) => i.key === key);
+    if (!item) throw bad(`Unknown compliance column: ${key}`);
+    for (const [raw, value] of Object.entries(vals || {})) {
+      const r = normRaw(String(raw)).slice(0, 200);
+      if (!r) continue;
+      if (value == null || value === '') { if (next[key]) delete next[key][r]; }
+      else if (!(item.values as readonly string[]).includes(value)) throw bad(`"${value}" is not a valid value for ${item.label}`);
+      else (next[key] ??= {})[r] = value;
+      changed++;
+    }
+    if (next[key] && !Object.keys(next[key]).length) delete next[key];
+  }
+  setSetting('status_mappings', next);
+  audit(req.user!.id, 'import.mappings_update', 'settings', null, { changed }, req.ip);
+  res.json(next);
+});
+
+function mapValue(key: string, raw: string, custom: Mappings = {}): { value: string | null; extra?: string; unmapped?: boolean } {
   if (!raw || /^[-–—]$/.test(raw) || /^n\.?a\.?$/i.test(raw) && key !== 'dpt3' && key !== 'inc20a') return { value: null };
   const item = COMPLIANCE_ITEMS.find((i) => i.key === key)!;
-  const lower = raw.toLowerCase().replace(/\s+/g, ' ').trim();
+  const lower = normRaw(raw);
   const exact = item.values.find((v) => v.toLowerCase() === lower);
   if (exact) return { value: exact };
+  const agreed = custom[key]?.[lower];
+  if (agreed && (item.values as readonly string[]).includes(agreed)) return { value: agreed };
   if ((key === 'prev_roc' || key === 'prev_itr') && /last filed/.test(lower)) return { value: 'Last filed in earlier year', extra: raw };
   const syn = STATUS_SYNONYMS[lower];
   if (syn && item.values.includes(syn)) return { value: syn };
@@ -183,6 +215,7 @@ excel.post('/import/compliance', requirePerm('import'), upload.single('file'), a
     mapping: mapping.map((m) => ({ header: m.header, target: m.target })),
     unmapped: {} as Record<string, Record<string, number>>, unknown_users: {} as Record<string, number>, credentials: 0, skipped_rows: 0, errors: [] as string[] };
   const canCred = can(req.user, 'edit_sensitive');
+  const custom = customMappings();
 
   const work = () => {
     for (let r = headerRow + 1; r <= ws.rowCount; r++) {
@@ -199,7 +232,7 @@ excel.post('/import/compliance', requirePerm('import'), upload.single('file'), a
         const t = m.target;
         if (t.kind === 'client') clientFields[t.field] = v;
         else if (t.kind === 'item') {
-          const mv = mapValue(t.key, v);
+          const mv = mapValue(t.key, v, custom);
           if (mv.unmapped) { report.unmapped[t.key] ??= {}; report.unmapped[t.key][v] = (report.unmapped[t.key][v] || 0) + 1; }
           items[t.key] = { ...items[t.key], ...mv, extra: [items[t.key]?.extra, mv.extra].filter(Boolean).join(' · ') || undefined };
         } else if (t.kind === 'extra') items[t.key] = { value: items[t.key]?.value ?? null, extra: [items[t.key]?.extra, v].filter(Boolean).join(' · ') };

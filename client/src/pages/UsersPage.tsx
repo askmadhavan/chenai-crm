@@ -168,6 +168,19 @@ const RIGHT_LABELS: Record<string, string> = {
   import: 'Import',
 };
 
+// Starting points for the section 9 "rights matrix"; admins can still tick or untick any right afterwards.
+const RIGHT_PRESETS: { label: string; hint: string; perms: PermissionKey[] }[] = [
+  { label: 'Intern', hint: 'Own work only; can update tasks but not billing', perms: ['create', 'edit'] },
+  { label: 'Associate', hint: 'Standard staff rights', perms: ['view_all', 'create', 'edit', 'billing', 'send_reminders', 'export'] },
+  {
+    label: 'Senior',
+    hint: 'Associate + reassign, reveal portal logins, import',
+    perms: ['view_all', 'create', 'edit', 'reassign', 'view_sensitive', 'edit_sensitive', 'billing', 'send_reminders', 'export', 'import'],
+  },
+  { label: 'Accounts', hint: 'Billing and reminders across all clients', perms: ['view_all', 'billing', 'send_reminders', 'export'] },
+];
+const samePerms = (a: PermissionKey[], b: PermissionKey[]) => a.length === b.length && a.every((k) => b.includes(k));
+
 function UserFormModal({
   target,
   users,
@@ -313,6 +326,21 @@ function UserFormModal({
           <div className="panel" style={{ padding: 12 }}>
             <div className="stack-sm">
               <h4>Individual user rights</h4>
+              <div className="row wrap" role="group" aria-label="Rights presets">
+                <span className="small muted">Start from:</span>
+                {RIGHT_PRESETS.map((pr) => (
+                  <button
+                    key={pr.label}
+                    type="button"
+                    className={`btn sm${samePerms(perms, pr.perms) ? ' primary' : ''}`}
+                    title={pr.hint}
+                    aria-pressed={samePerms(perms, pr.perms)}
+                    onClick={() => setPerms(pr.perms)}
+                  >
+                    {pr.label}
+                  </button>
+                ))}
+              </div>
               <div className="grid g2">
                 {permissionsList.map((p) => (
                   <label key={p.key} className="check" style={{ alignItems: 'flex-start' }}>
