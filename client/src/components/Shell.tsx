@@ -378,6 +378,12 @@ export function Shell() {
 
       </aside>
       <main className="sheet">
+        {meta?.demo && (
+          <div className="demo-strip" role="note">
+            <strong>Demo environment.</strong> All clients and figures are sample data. Changes you make may be reset, and
+            no WhatsApp or email messages are sent.
+          </div>
+        )}
           <Outlet />
       </main>
 

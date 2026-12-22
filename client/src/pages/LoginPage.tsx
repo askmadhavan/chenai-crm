@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { BellRing, ClipboardCheck, Inbox, LockKeyhole } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
@@ -10,6 +10,13 @@ export function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [err, setErr] = useState('');
+  const demoQ = useQuery({
+    queryKey: ['auth-demo'],
+    queryFn: () => api<{ demo: boolean; password?: string; accounts?: { role: string; email: string }[] }>('/auth/demo'),
+    staleTime: Infinity,
+    retry: 0,
+  });
+  const demo = demoQ.data?.demo ? demoQ.data : null;
 
   const mut = useMutation({
     mutationFn: () => api('/auth/login', { method: 'POST', body: { email, password } }),
@@ -113,6 +120,29 @@ export function LoginPage() {
               {mut.isPending ? 'Signing in…' : 'Sign in'}
             </button>
           </form>
+          {demo && (
+            <div className="demo-box">
+              <div className="demo-box-title">Demo accounts</div>
+              <p className="small muted">All accounts use the password <span className="mono">{demo.password}</span>. Select one to fill the form.</p>
+              <div className="demo-accounts">
+                {demo.accounts?.map((a) => (
+                  <button
+                    key={a.email}
+                    type="button"
+                    className="demo-account"
+                    onClick={() => {
+                      setEmail(a.email);
+                      setPassword(demo.password || '');
+                      setErr('');
+                    }}
+                  >
+                    <span>{a.role}</span>
+                    <span className="small muted">{a.email}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           <div className="login-card-foot">
             <LockKeyhole size={14} strokeWidth={1.5} />
             <span>Authorised Earendil staff only. Access to client portal logins is logged.</span>

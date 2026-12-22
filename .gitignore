@@ -15,3 +15,6 @@ secret.key
 .DS_Store
 .taste-skill/
 *.log
+
+# Vercel build output / local project link
+.vercel/

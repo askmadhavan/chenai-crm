@@ -85,6 +85,7 @@ export interface MetaData {
   currentFy: string;
   trackerFy: string;
   messaging?: { mode: 'simulate' | 'live'; channels: number };
+  demo?: { password: string; accounts: { role: string; email: string }[] } | null;
   today: string;
   firmName: string;
 }

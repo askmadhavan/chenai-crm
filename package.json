@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Earendil CRM – task & client compliance management",
+  "description": "Earendil CRM \u2013 task & client compliance management",
   "scripts": {
     "dev": "node --watch-path=server server/index.ts & vite --config client/vite.config.ts",
     "dev:server": "node --watch-path=server server/index.ts",
@@ -12,7 +12,8 @@
     "start": "NODE_ENV=production node server/index.ts",
     "seed": "node server/seed.ts",
     "test": "node --test server/tests/*.test.ts",
-    "typecheck": "tsc -p client/tsconfig.json --noEmit"
+    "typecheck": "tsc -p client/tsconfig.json --noEmit",
+    "build:vercel": "node scripts/build-vercel.mjs"
   },
   "engines": {
     "node": ">=24"
@@ -31,6 +32,7 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
+    "esbuild": "^0.27.7",
     "lucide-react": "^1.93.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

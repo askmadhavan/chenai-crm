@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { get, insert, run, getSetting, setSetting } from './db.ts';
 import { DEFAULT_REFERRAL_SOURCES, DEFAULT_TASK_TYPES } from './constants.ts';
 import { hashPassword } from './services/security.ts';
+import { DEMO, DEMO_PASSWORD } from './demo.ts';
 
 const TEMPLATES = [
   { name: 'Pending documents – WhatsApp', reminder_type: 'Pending documents', channel: 'whatsapp',
@@ -42,9 +43,10 @@ export function bootstrap() {
 
   if (!get('SELECT 1 FROM users LIMIT 1')) {
     const email = (process.env.CRM_ADMIN_EMAIL || 'admin@earendil.local').toLowerCase();
-    const pw = process.env.CRM_ADMIN_PASSWORD || crypto.randomBytes(9).toString('base64url') + '7';
-    run(`INSERT INTO users (name, email, password_hash, role, permissions, must_change_password) VALUES (?,?,?,?,?,1)`,
-      [process.env.CRM_ADMIN_NAME || 'Administrator', email, hashPassword(pw), 'admin', '[]']);
+    const pw = DEMO ? DEMO_PASSWORD : process.env.CRM_ADMIN_PASSWORD || crypto.randomBytes(9).toString('base64url') + '7';
+    run(`INSERT INTO users (name, email, password_hash, role, permissions, must_change_password) VALUES (?,?,?,?,?,?)`,
+      [process.env.CRM_ADMIN_NAME || 'Administrator', email, hashPassword(pw), 'admin', '[]', DEMO ? 0 : 1]);
+    if (DEMO) return;
     console.log('\n──────────────────────────────────────────────');
     console.log(' First admin login created');
     console.log(`   email:    ${email}`);

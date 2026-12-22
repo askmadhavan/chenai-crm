@@ -1,6 +1,7 @@
 import type { Request, Response, NextFunction } from 'express';
 import { get, run } from './db.ts';
 import { sha256 } from './services/security.ts';
+import { DEMO, verifySessionToken } from './demo.ts';
 import type { PermissionKey } from './constants.ts';
 
 export interface SessionUser {
@@ -37,6 +38,12 @@ export function loadUser(req: Request, _res: Response, next: NextFunction) {
     const row = get(`SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id
                      WHERE s.token_hash = ? AND s.expires_at > datetime('now') AND u.active = 1`, [sha256(token)]);
     if (row) req.user = toSessionUser(row);
+    else if (DEMO) {
+      // Demo: signed tokens work on every instance, even one that never saw the sign-in.
+      const uid = verifySessionToken(token);
+      const u = uid ? get('SELECT * FROM users WHERE id = ? AND active = 1', [uid]) : undefined;
+      if (u) req.user = toSessionUser(u);
+    }
   }
   next();
 }

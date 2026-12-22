@@ -11,6 +11,7 @@ import { fyList, fyOf, today, DEFAULT_LEAD_CODE_FORMAT } from '../services/perio
 import { trackerFy } from '../services/automation.ts';
 import { TEMPLATE_VARIABLES } from '../services/messaging.ts';
 import { autoSettings } from '../services/scheduler.ts';
+import { DEMO, DEMO_ACCOUNTS, DEMO_PASSWORD, signedSessionToken } from '../demo.ts';
 
 export const core = Router();
 
@@ -30,7 +31,7 @@ core.post('/auth/login', (req, res) => {
     throw bad('Email or password is incorrect');
   }
   attempts.delete(key);
-  const token = newToken();
+  const token = DEMO ? signedSessionToken(u.id, SESSION_DAYS) : newToken();
   run(`INSERT INTO sessions (token_hash, user_id, expires_at, user_agent) VALUES (?, ?, datetime('now', '+${SESSION_DAYS} days'), ?)`,
     [sha256(token), u.id, String(req.headers['user-agent'] || '').slice(0, 200)]);
   run(`UPDATE users SET last_login_at = datetime('now') WHERE id = ?`, [u.id]);
@@ -48,8 +49,10 @@ core.post('/auth/logout', (req, res) => {
 });
 
 core.get('/auth/me', (req, res) => res.json({ user: req.user ?? null }));
+core.get('/auth/demo', (_req, res) => res.json(DEMO ? { demo: true, password: DEMO_PASSWORD, accounts: DEMO_ACCOUNTS } : { demo: false }));
 
 core.post('/auth/password', requireAuth, (req, res) => {
+  if (DEMO) throw bad('Password changes are turned off in the demo so every visitor can sign in.');
   const u = get('SELECT * FROM users WHERE id = ?', [req.user!.id]);
   if (!verifyPassword(String(req.body?.current || ''), u.password_hash)) throw bad('Current password is incorrect');
   const err = validatePassword(req.body?.next);
@@ -72,6 +75,7 @@ core.get('/meta', requireAuth, (_req, res) => {
     taskTypes: all('SELECT id, name, category, auto_kind, auto_target, auto_value, client_flags, active FROM task_types ORDER BY category, name'),
     fyList: fyList(), currentFy: fyOf(), trackerFy: trackerFy(), today: today(),
     firmName: getSetting('firm_name', 'Earendil'),
+    demo: DEMO ? { password: DEMO_PASSWORD, accounts: DEMO_ACCOUNTS } : null,
     messaging: {
       mode: getSetting('messaging_mode', 'simulate'),
       channels: (get<{ n: number }>('SELECT COUNT(*) AS n FROM channels WHERE active = 1') || { n: 0 }).n,
@@ -160,6 +164,8 @@ core.patch('/users/:id', requireAuth, requireAdmin, (req, res) => {
   const u = get('SELECT * FROM users WHERE id = ?', [id]);
   if (!u) throw notFound('User');
   const b = req.body || {};
+  if (DEMO && u.id <= 8 && (b.password || b.active === false || b.active === 0 || (b.email && b.email !== u.email)))
+    throw bad('Demo accounts cannot be deactivated, renamed or given a new password. Create a new user to try this.');
   const role = b.role === undefined ? u.role : b.role === 'admin' ? 'admin' : 'user';
   const active = b.active === undefined ? u.active : bool(b.active);
   if ((role !== u.role || (active && !u.active)) && active) checkLimits(role, id);
@@ -173,6 +179,7 @@ core.patch('/users/:id', requireAuth, requireAdmin, (req, res) => {
 });
 
 core.post('/users/:id/reset-password', requireAuth, requireAdmin, (req, res) => {
+  if (DEMO) throw bad('Password resets are turned off in the demo.');
   const id = Number(req.params.id);
   const err = validatePassword(req.body?.password);
   if (err) throw bad(err);
