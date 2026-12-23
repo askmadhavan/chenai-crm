@@ -1394,7 +1394,7 @@ textarea.input { height: auto; }
 .ix-faint { color: var(--faint); font-weight: 400; }
 .ix-risk-ink { color: var(--viz-risk); }
 .ix-ellipsis { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ix-stamp { display: flex; align-items: center; gap: 12px; font-size: 12px; color: var(--faint); }
+.ix-stamp { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px 12px; font-size: 12px; color: var(--faint); }
 
 /* KPI strip: one card divided by hairlines */
 .ix-kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); background: var(--surface); border: 1px solid var(--ix-border); border-radius: 8px; overflow: hidden; }
@@ -1414,7 +1414,8 @@ textarea.input { height: auto; }
 .ix-card { display: flex; flex-direction: column; min-width: 0; background: var(--surface); border: 1px solid var(--ix-border); border-radius: 8px; }
 .ix-card-head { display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px 10px; }
 .ix-card-titles { flex: 1; min-width: 0; }
-.ix-card-head h2 { font-size: 14px; font-weight: 600; line-height: 20px; }
+.ix-card-head h2 { font-size: 14px; font-weight: 600; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ix-card-head .ix-dots { flex: none; }
 .ix-card-head p { font-size: 12px; color: var(--faint); line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ix-card-body { flex: 1; display: flex; flex-direction: column; gap: 12px; padding: 0 16px 14px; }
 .ix-link { flex: none; font-size: 13px; font-weight: 500; color: var(--primary); text-decoration: none; line-height: 20px; border-radius: 4px; }
@@ -1433,7 +1434,7 @@ textarea.input { height: auto; }
 /* needs action: rows on rules, count right-aligned */
 .ix-actions { list-style: none; margin: 0 -16px; padding: 0; }
 .ix-actions li + li { border-top: 1px solid var(--ix-rule); }
-.ix-action { display: grid; grid-template-columns: 8px minmax(0, 1fr) 44px 14px; align-items: center; gap: 10px; min-height: 38px; padding: 0 16px; color: var(--text); text-decoration: none; font-size: 14px; transition: background-color 150ms var(--ease-out); }
+.ix-action { display: grid; grid-template-columns: 8px minmax(0, 1fr) 44px 14px; align-items: center; gap: 10px; min-height: 36px; padding: 0 16px; color: var(--text); text-decoration: none; font-size: 14px; transition: background-color 150ms var(--ease-out); }
 .ix-action-mark { width: 8px; height: 8px; border-radius: 50%; background: var(--viz-none); }
 .ix-action-mark.bad { background: var(--viz-risk); }
 .ix-action-mark.warn { background: #D08A00; }
@@ -1450,7 +1451,7 @@ textarea.input { height: auto; }
 
 /* bar list: label, 10px bar without a track, value — one line per row */
 .ix-bars { display: flex; flex-direction: column; }
-.ix-bar-row { display: grid; grid-template-columns: minmax(84px, 34%) minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 30px; padding: 0 8px; margin: 0 -8px; border-radius: 6px; color: var(--text); text-decoration: none; font-size: 13px; }
+.ix-bar-row { display: grid; grid-template-columns: minmax(84px, 34%) minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 34px; padding: 0 8px; margin: 0 -8px; border-radius: 6px; color: var(--text); text-decoration: none; font-size: 13px; }
 a.ix-bar-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 @media (hover: hover) and (pointer: fine) { a.ix-bar-row:hover { background: #F7F9FC; } }
 .ix-bar-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
@@ -1480,7 +1481,7 @@ a.ix-bar-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2
 .ix-legend td.ix-faint { font-weight: 400; }
 
 /* charts */
-.ix-plot { width: 100%; flex: 1; min-height: 200px; position: relative; }
+.ix-plot { width: 100%; flex: 1; min-height: 180px; position: relative; }
 .ix-plot svg { position: absolute; inset: 0; }
 .ix-plot svg { display: block; overflow: visible; }
 .ix-tick { font-size: 11px; fill: var(--faint); font-variant-numeric: tabular-nums; }
@@ -1492,10 +1493,11 @@ a.ix-bar-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2
 .ix-col path, .ix-col rect:not(.ix-col-hit) { transform-box: fill-box; transform-origin: bottom; animation: ix-rise 480ms var(--ease-out) both; }
 
 /* customizable board: 12 columns, 4px rows; each tile spans its own content height so cards pack with no gaps */
-.ix-board { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); grid-auto-rows: 4px; grid-auto-flow: row dense; column-gap: 12px; row-gap: 0; }
+.ix-board { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); grid-auto-rows: auto; grid-auto-flow: row dense; gap: 12px; }
 .ix-tile { min-width: 0; position: relative; }
-.ix-tile-inner { display: flex; flex-direction: column; }
-.ix-tile-body { display: flex; flex-direction: column; }
+.ix-tile { display: flex; }
+.ix-tile-inner { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.ix-tile-body { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .ix-tile-body > .ix-card, .ix-tile-body > .ix-kpis { flex: 1; }
 .ix-board.editing .ix-tile-inner { border-radius: 10px; outline: 1px dashed var(--viz-base); outline-offset: 3px; background: var(--surface); }
 .ix-board.editing .ix-tile { cursor: grab; }
@@ -1519,7 +1521,8 @@ a.ix-bar-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2
 .ix-tray-label { font-size: 12px; font-weight: 600; color: var(--muted); }
 .ix-tray-item { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border: 1px dashed var(--viz-base); border-radius: 999px; background: var(--surface); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .ix-tray-item:hover { border-color: var(--viz-accent); color: var(--viz-accent); } }
-@media (max-width: 1100px) { .ix-board .ix-tile { grid-column: span 6 !important; } .ix-board .ix-tile:has(.ix-kpis), .ix-board .ix-tile:has(.ix-table) { grid-column: span 12 !important; } }
+@media (max-width: 1100px) { .ix-board .ix-tile { grid-column: span 6 !important; } .ix-board .ix-tile:has(.ix-table), .ix-board .ix-tile:has(.ix-plot) { grid-column: span 12 !important; } }
+@media (max-width: 760px) { .ix-board { grid-auto-rows: auto; } }
 @media (max-width: 760px) { .ix-board .ix-tile { grid-column: span 12 !important; } }
 
 /* KPI meter */
@@ -1533,6 +1536,9 @@ a.ix-bar-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2
 .ix-dots-vals b { color: var(--text); font-weight: 600; margin-left: 2px; }
 .ix-sub .ix-meter { margin-top: 6px; }
 .ix-note { font-size: 12px; color: var(--faint); padding: 4px 0; }
+/* a card's summary line or total sits at its foot, so a card stretched to its row ends on its total, not on blank space */
+.ix-card-body > .ix-foot-line { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--ix-rule); font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; gap: 12px; }
+.ix-foot-line b { color: var(--text); font-weight: 600; }
 .ix-card-body > .ix-dots { margin-top: -4px; }
 
 /* queue table and lead rows */
@@ -1595,6 +1601,11 @@ a.ix-bar-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2
   .ix-stamp > span { display: none; }
 }
 @media (max-width: 560px) {
+  .page.ix { padding-left: 16px; padding-right: 16px; }
+  .ix .page-actions, .ix-stamp { width: 100%; }
+  .ix-stamp { display: grid; grid-template-columns: 40px 1fr 1fr; gap: 8px; }
+  .ix-stamp > .btn.primary { grid-column: 1 / -1; justify-content: center; }
+  .ix-stamp > .btn { justify-content: center; }
   .ix-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ix-kpi { border-left: 0; border-top: 1px solid var(--ix-rule); padding: 14px 16px; }
   .ix-kpi:nth-child(-n + 2) { border-top: 0; }

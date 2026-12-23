@@ -274,7 +274,7 @@ function GstColumns({ months }: { months: Insights['gst']['months'] }) {
   const t = useTip();
   // the plot fills its card, so a taller neighbour in the row never leaves a blank band under the chart
   const [ref, w, boxH] = useWidth<HTMLDivElement>();
-  const h = Math.max(200, boxH), padL = 26, padB = 22, padT = 22;
+  const h = Math.max(180, boxH), padL = 26, padB = 22, padT = 22;
   const max = Math.max(1, ...months.map((m) => m.filed + m.tax_pending + m.not_filed));
   const step = niceStep(max);
   const top = Math.ceil((max + 0.0001) / step) * step;
@@ -480,17 +480,16 @@ const SIZE_LABEL: Record<Size, string> = { 4: 'S', 6: 'M', 8: 'L', 12: 'Full' };
 
 /** The default arrangement; a saved layout overrides it, and new widgets are appended for users with an older layout. */
 const DEFAULT_LAYOUT: Slot[] = [
-  { id: 'kpis', size: 12, hidden: false },
   { id: 'actions', size: 4, hidden: false },
-  { id: 'gst', size: 4, hidden: false },
-  { id: 'fees', size: 4, hidden: false },
+  { id: 'gst', size: 8, hidden: false },
   { id: 'queue', size: 8, hidden: false },
-  { id: 'leads', size: 4, hidden: false },
+  { id: 'fees', size: 4, hidden: false },
   { id: 'status', size: 4, hidden: false },
   { id: 'team', size: 4, hidden: false },
+  { id: 'leads', size: 4, hidden: false },
   { id: 'compliance', size: 4, hidden: false },
-  { id: 'clients', size: 4, hidden: false },
   { id: 'backlog', size: 4, hidden: false },
+  { id: 'clients', size: 4, hidden: false },
 ];
 
 function mergeLayout(saved: Slot[] | null | undefined): Slot[] {
@@ -501,9 +500,190 @@ function mergeLayout(saved: Slot[] | null | undefined): Slot[] {
 }
 
 const WIDGETS: Record<string, WidgetDef> = {
-  kpis: {
-    title: 'Key figures', sizes: [12],
+  actions: {
+    title: 'Needs action', sizes: [4, 6, 8, 12],
+    render: ({ d }) => (
+      <Card title="Needs action">
+        {d.attention.length ? (
+          <ul className="ix-actions">
+            {d.attention.map((a) => (
+              <li key={a.key}>
+                <Link to={a.to} className="ix-action" title={a.amount ? inr(a.amount) : undefined}>
+                  <span className={`ix-action-mark ${a.tone}`} aria-hidden="true" />
+                  <span className="ix-action-label">{ACTION_LABEL[a.key] ?? a.label}{a.key === 'gst' && a.month ? `, ${fmtMonth(a.month)}` : ''}</span>
+                  <span className={`ix-action-count tnum${a.tone === 'bad' ? ' ix-risk-ink' : ''}`}>{num(a.count)}</span>
+                  <ChevronRight size={14} strokeWidth={1.5} className="ix-action-go" aria-hidden="true" />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        ) : <p className="ix-empty">Nothing needs action today.</p>}
+      </Card>
+    ),
+  },
+  gst: {
+    title: 'GST returns by month', sizes: [6, 8, 12],
+    render: ({ d }) => (
+      <Card title={`GST returns by month · FY ${d.gst.fy}`} to="/gst" link="Open grid" right={<Dots items={[{ label: 'Filed', color: V.ink }, { label: 'Tax pending', color: V.t2 }, { label: 'Not filed', color: V.risk }]} />}>
+        {d.gst.months.length ? <GstColumns months={d.gst.months} /> : <p className="ix-empty">No GST returns are due yet this year.</p>}
+      </Card>
+    ),
+  },
+  fees: {
+    title: 'Fees on finished work', sizes: [4, 6, 8, 12],
     render: ({ d }) => {
+      const money = d.money; const fees = money.not_invoiced + money.pending + money.paid;
+      const rec = money.receivables && money.receivables.total > 0 ? money.receivables : null;
+      return (
+        <Card title="Fees on finished work" to={d.billing ? '/billing' : undefined} link="Billing">
+          <Ring size={108} title="Fees on finished work" center={inrShort(fees)} centerSub="total" fmt={inrShort} parts={[
+            { label: 'Paid', value: money.paid, color: V.ink },
+            { label: 'Awaiting', value: money.pending, color: V.t2 },
+            { label: 'Not invoiced', value: money.not_invoiced, color: V.none },
+          ]} />
+          {rec ? (
+            <div className="ix-sub">
+              <h3>Invoices outstanding by age <span className="tnum ix-faint">{inrShort(rec.total)}</span></h3>
+              <BarList fmt={inrShort} rows={rec.buckets.map((b) => ({ key: b.label, label: b.label, value: b.value, tip: `Outstanding ${b.label}` }))} />
+            </div>
+          ) : null}
+          <div className="ix-foot-line"><span><b className="tnum">{pct(money.paid, fees)}%</b> of fees collected</span><span><b className="tnum">{money.not_invoiced_n}</b> tasks to invoice</span></div>
+        </Card>
+      );
+    },
+  },
+  queue: {
+    title: 'My open tasks', sizes: [8, 12],
+    render: ({ queue, onTask }) => (
+      <Card title={queue.team ? 'Overdue across the team' : `My open tasks · ${queue.total}`}>
+        {queue.loading ? <div className="ix-skel" style={{ height: 200 }} /> : !queue.rows.length ? (
+          <p className="ix-empty">{queue.team ? 'Nothing is overdue across the team.' : 'No open tasks assigned to you.'}</p>
+        ) : (
+          <table className="ix-table">
+            <thead>
+              <tr><th>Task</th><th>Client</th><th>{queue.team ? 'Assignee' : 'Ref'}</th><th className="num">Due</th><th>Status</th></tr>
+            </thead>
+            <tbody>
+              {queue.rows.slice(0, 6).map((t) => {
+                const over = isOverdue(t.due_date, t.status, queue.today);
+                return (
+                  <tr key={t.id} tabIndex={0} onClick={() => onTask(t.id)} onKeyDown={(e) => { if (e.key === 'Enter') onTask(t.id); }}>
+                    <td><span className="ix-cell-main" title={t.nature_of_work}>{t.nature_of_work}</span></td>
+                    <td><span className="ix-cell-main" title={`${t.client_name} · ${t.lead_code}`}>{t.client_name}</span></td>
+                    <td><span className="ix-cell-main ix-muted">{queue.team && t.assignee_name ? t.assignee_name : t.reference_no}</span></td>
+                    <td className={`num${over ? ' ix-risk-ink' : ''}`}>{fmtDate(t.due_date)}</td>
+                    <td title={t.status}><StatusPill value={t.status} /></td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+        {queue.rows.length > 0 && (
+          <div className="ix-foot-line">
+            <span>Showing <b className="tnum">{Math.min(6, queue.rows.length)}</b> of <b className="tnum">{queue.total}</b></span>
+            <Link className="ix-link ix-link-sm" to={queue.team ? '/tasks?overdue=1' : '/my-tasks'}>Open the full list</Link>
+          </div>
+        )}
+      </Card>
+    ),
+  },
+  leads: {
+    title: 'Lead pipeline', sizes: [4, 6, 8, 12],
+    render: ({ d, newLeads, queue }) => {
+      const worked = d.leads.assigned + d.leads.converted;
+      return (
+        <Card title="Lead pipeline" desc={`${pct(d.leads.converted, d.leads.total)}% of leads became clients`} to="/leads?status=New" link={d.leads.new ? `${d.leads.new} waiting` : 'Leads'}>
+          <BarList max={d.leads.total} rows={[
+            { key: 'captured', label: 'Captured', value: d.leads.total, tip: 'Leads captured' },
+            { key: 'worked', label: 'Worked on', value: worked, sub: `${pct(worked, d.leads.total)}%`, tip: 'Assigned or converted' },
+            { key: 'converted', label: 'Converted', value: d.leads.converted, sub: `${pct(d.leads.converted, d.leads.total)}%`, tip: 'Converted to clients' },
+          ]} />
+          {d.leads.sources.length > 0 && (
+            <div className="ix-sub">
+              <h3>Where leads come from</h3>
+              <Meter label="Lead sources" parts={d.leads.sources.slice(0, 3).map((x, i) => ({ label: x.label, value: x.value, color: [V.ink, V.t1, V.t2][i] }))} />
+              <ul className="ix-dots ix-dots-vals">
+                {d.leads.sources.slice(0, 3).map((x, i) => (
+                  <li key={x.label}><span className="ix-dot" style={{ background: [V.ink, V.t1, V.t2][i] }} />{x.label}<b className="tnum">{x.value}</b></li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </Card>
+      );
+    },
+  },
+  status: {
+    title: 'Open work by status', sizes: [4, 6, 8, 12],
+    render: ({ d }) => (
+      <Card title={`Open work by status · ${d.tasks.open}`} to="/tasks?open=1">
+        {d.tasks.by_status.length ? (
+          <BarList to={(k) => `/tasks?status=${encodeURIComponent(k)}`}
+            rows={d.tasks.by_status.map((s) => ({ key: s.label, label: s.label, value: s.value, risk: s.overdue, tip: s.label }))} />
+        ) : <p className="ix-empty">No open tasks.</p>}
+        <div className="ix-foot-line"><span><b className="tnum">{num(d.tasks.done30)}</b> completed in 30 days</span>{d.tasks.on_time !== null && <span><b className="tnum">{d.tasks.on_time}%</b> on time</span>}</div>
+      </Card>
+    ),
+  },
+  team: {
+    title: 'Team load', sizes: [4, 6, 8, 12],
+    render: ({ d }) => (
+      <Card title="Team load" right={<Dots items={[{ label: 'Overdue', color: V.risk }, { label: 'On track', color: V.ink }]} />} to="/tasks?open=1">
+        {d.tasks.workload.length ? (
+          <BarList to={(k) => `/tasks?assignee=${k}&open=1`}
+            rows={d.tasks.workload.map((w) => ({ key: String(w.id), label: w.name, value: w.open, risk: w.overdue, tip: w.name }))} />
+        ) : <p className="ix-empty">Shown to users who can see all work.</p>}
+      </Card>
+    ),
+  },
+  compliance: {
+    title: 'Annual compliance', sizes: [4, 6, 8, 12],
+    render: ({ d }) => {
+      const comp = d.compliance;
+      return (
+        <Card title={`Annual compliance · FY ${comp.fy}`} to="/compliance" link="Tracker">
+          <Ring size={108} title={`Annual compliance FY ${comp.fy}`} center={`${pct(comp.completed, comp.total)}%`} centerSub="done" parts={[
+            { label: 'Completed', value: comp.completed, color: V.ink },
+            { label: 'Ready to file', value: comp.ready, color: V.t1 },
+            { label: 'ITR only', value: comp.itr_only, color: V.t2 },
+            { label: 'Pending', value: comp.pending, color: V.none },
+          ]} />
+          <div className="ix-foot-line"><span><b className="tnum">{comp.fee_unpaid}</b> annual fees unpaid</span><span><b className="tnum">{d.registrations_open}</b> registrations open</span></div>
+        </Card>
+      );
+    },
+  },
+  backlog: {
+    title: 'Filing backlog', sizes: [4, 6, 8, 12],
+    render: ({ d }) => {
+      const comp = d.compliance;
+      return (
+        <Card title="Filing backlog" desc="Clients with the filing still open" to="/compliance" link="Tracker">
+          {comp.items.length ? (
+            <BarList max={Math.max(1, ...comp.items.map((i) => i.applicable))}
+              rows={comp.items.map((i) => ({ key: i.key, label: i.label, value: i.open, tip: `${i.label}: ${i.open} of ${i.applicable} open` }))} />
+          ) : <p className="ix-empty">No open filings.</p>}
+        </Card>
+      );
+    },
+  },
+  clients: {
+    title: 'Clients by entity', sizes: [4, 6, 8, 12],
+    render: ({ d }) => (
+      <Card title={`Clients by entity · ${d.clients.active} active`} to="/clients" link="Clients">
+        <BarList to={() => '/clients'} rows={d.clients.mix.slice(0, 5).map((m) => ({ key: m.label, label: m.label, value: m.value, tip: m.label }))} />
+        <div className="ix-sub">
+          <h3>Registered for GST <span className="tnum ix-faint">{d.clients.gst} of {d.clients.active}</span></h3>
+          <Meter label="GST registration" parts={[{ label: 'GST registered', value: d.clients.gst, color: V.ink }, { label: 'Not registered', value: Math.max(0, d.clients.active - d.clients.gst), color: V.none }]} />
+        </div>
+      </Card>
+    ),
+  },
+};
+
+/** Pinned headline figures: always first, not part of the customizable board. */
+function KpiStrip({ d }: { d: Insights }) {
       const gm = d.gst.months; const g = gm[gm.length - 1];
       const gTotal = g ? g.filed + g.tax_pending + g.not_filed : 0;
       const comp = d.compliance; const money = d.money;
@@ -531,202 +711,9 @@ const WIDGETS: Record<string, WidgetDef> = {
           </Kpi>
         </section>
       );
-    },
-  },
-  actions: {
-    title: 'Needs action', sizes: [4, 6, 8, 12],
-    render: ({ d }) => (
-      <Card title="Needs action" desc="Across the firm, most urgent first">
-        {d.attention.length ? (
-          <ul className="ix-actions">
-            {d.attention.map((a) => (
-              <li key={a.key}>
-                <Link to={a.to} className="ix-action" title={a.amount ? inr(a.amount) : undefined}>
-                  <span className={`ix-action-mark ${a.tone}`} aria-hidden="true" />
-                  <span className="ix-action-label">{ACTION_LABEL[a.key] ?? a.label}{a.key === 'gst' && a.month ? `, ${fmtMonth(a.month)}` : ''}</span>
-                  <span className={`ix-action-count tnum${a.tone === 'bad' ? ' ix-risk-ink' : ''}`}>{num(a.count)}</span>
-                  <ChevronRight size={14} strokeWidth={1.5} className="ix-action-go" aria-hidden="true" />
-                </Link>
-              </li>
-            ))}
-          </ul>
-        ) : <p className="ix-empty">Nothing needs action today.</p>}
-      </Card>
-    ),
-  },
-  gst: {
-    title: 'GST returns by month', sizes: [4, 6, 8, 12],
-    render: ({ d }) => (
-      <Card title="GST returns by month" desc={`FY ${d.gst.fy} · hover a month for counts`} to="/gst" link="Grid">
-        <Dots items={[{ label: 'Filed', color: V.ink }, { label: 'Tax pending', color: V.t2 }, { label: 'Not filed', color: V.risk }]} />
-        {d.gst.months.length ? <GstColumns months={d.gst.months} /> : <p className="ix-empty">No GST returns are due yet this year.</p>}
-      </Card>
-    ),
-  },
-  fees: {
-    title: 'Fees on finished work', sizes: [4, 6, 8, 12],
-    render: ({ d }) => {
-      const money = d.money; const fees = money.not_invoiced + money.pending + money.paid;
-      const rec = money.receivables && money.receivables.total > 0 ? money.receivables : null;
-      return (
-        <Card title="Fees on finished work" desc="From invoice to cash" to={d.billing ? '/billing' : undefined} link="Billing">
-          <Ring size={108} title="Fees on finished work" center={inrShort(fees)} centerSub="total" fmt={inrShort} parts={[
-            { label: 'Paid', value: money.paid, color: V.ink },
-            { label: 'Awaiting', value: money.pending, color: V.t2 },
-            { label: 'Not invoiced', value: money.not_invoiced, color: V.none },
-          ]} />
-          {rec ? (
-            <div className="ix-sub">
-              <h3>Invoices outstanding by age <span className="tnum ix-faint">{inrShort(rec.total)}</span></h3>
-              <BarList fmt={inrShort} rows={rec.buckets.map((b) => ({ key: b.label, label: b.label, value: b.value, tip: `Outstanding ${b.label}` }))} />
-            </div>
-          ) : null}
-        </Card>
-      );
-    },
-  },
-  queue: {
-    title: 'My open tasks', sizes: [6, 8, 12],
-    render: ({ queue, onTask }) => (
-      <Card title={queue.team ? 'Overdue across the team' : 'My open tasks'} desc={queue.team ? 'Oldest due date first' : `${queue.total} assigned to you, earliest due first`}
-        to={queue.team ? '/tasks?overdue=1' : '/my-tasks'}>
-        {queue.loading ? <div className="ix-skel" style={{ height: 200 }} /> : !queue.rows.length ? (
-          <p className="ix-empty">{queue.team ? 'Nothing is overdue across the team.' : 'No open tasks assigned to you.'}</p>
-        ) : (
-          <table className="ix-table">
-            <thead>
-              <tr><th>Task</th><th>Client</th><th>{queue.team ? 'Assignee' : 'Ref'}</th><th className="num">Due</th><th>Status</th></tr>
-            </thead>
-            <tbody>
-              {queue.rows.slice(0, 6).map((t) => {
-                const over = isOverdue(t.due_date, t.status, queue.today);
-                return (
-                  <tr key={t.id} tabIndex={0} onClick={() => onTask(t.id)} onKeyDown={(e) => { if (e.key === 'Enter') onTask(t.id); }}>
-                    <td><span className="ix-cell-main" title={t.nature_of_work}>{t.nature_of_work}</span></td>
-                    <td><span className="ix-cell-main" title={`${t.client_name} · ${t.lead_code}`}>{t.client_name}</span></td>
-                    <td><span className="ix-cell-main ix-muted">{queue.team && t.assignee_name ? t.assignee_name : t.reference_no}</span></td>
-                    <td className={`num${over ? ' ix-risk-ink' : ''}`}>{fmtDate(t.due_date)}</td>
-                    <td title={t.status}><StatusPill value={t.status} /></td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        )}
-      </Card>
-    ),
-  },
-  leads: {
-    title: 'Lead pipeline', sizes: [4, 6, 8, 12],
-    render: ({ d, newLeads, queue }) => {
-      const worked = d.leads.assigned + d.leads.converted;
-      return (
-        <Card title="Lead pipeline" desc={`${pct(d.leads.converted, d.leads.total)}% of leads became clients`} to="/leads" link="Leads">
-          <BarList max={d.leads.total} rows={[
-            { key: 'captured', label: 'Captured', value: d.leads.total, tip: 'Leads captured' },
-            { key: 'worked', label: 'Worked on', value: worked, sub: `${pct(worked, d.leads.total)}%`, tip: 'Assigned or converted' },
-            { key: 'converted', label: 'Converted', value: d.leads.converted, sub: `${pct(d.leads.converted, d.leads.total)}%`, tip: 'Converted to clients' },
-          ]} />
-          {d.leads.sources.length > 0 && (
-            <div className="ix-sub">
-              <h3>Where leads come from</h3>
-              <Meter label="Lead sources" parts={d.leads.sources.slice(0, 3).map((x, i) => ({ label: x.label, value: x.value, color: [V.ink, V.t1, V.t2][i] }))} />
-              <ul className="ix-dots ix-dots-vals">
-                {d.leads.sources.slice(0, 3).map((x, i) => (
-                  <li key={x.label}><span className="ix-dot" style={{ background: [V.ink, V.t1, V.t2][i] }} />{x.label}<b className="tnum">{x.value}</b></li>
-                ))}
-              </ul>
-            </div>
-          )}
-          {newLeads.length > 0 && (
-            <div className="ix-sub">
-              <h3>Waiting to be assigned <Link className="ix-link ix-link-sm" to="/leads?status=New">{d.leads.new} new</Link></h3>
-              <ul className="ix-actions">
-                {newLeads.slice(0, 3).map((l) => (
-                  <li key={l.id}>
-                    <Link to={`/leads?open=${l.id}`} className="ix-lead">
-                      <span className="ix-lead-main">
-                        <span className="ix-cell-main">{l.name}</span>
-                        <span className="ix-cell-sub">{l.service_required || l.lead_code}</span>
-                      </span>
-                      <span className="ix-lead-meta"><span>{l.source}</span><span className="ix-faint">{ageOf(l.created_at, queue.today)}</span></span>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </Card>
-      );
-    },
-  },
-  status: {
-    title: 'Open work by status', sizes: [4, 6, 8, 12],
-    render: ({ d }) => (
-      <Card title="Open work by status" desc={`${d.tasks.open} open · overdue part in red`} to="/tasks?open=1">
-        {d.tasks.by_status.length ? (
-          <BarList to={(k) => `/tasks?status=${encodeURIComponent(k)}`}
-            rows={d.tasks.by_status.map((s) => ({ key: s.label, label: s.label, value: s.value, risk: s.overdue, tip: s.label }))} />
-        ) : <p className="ix-empty">No open tasks.</p>}
-        <p className="ix-note">{num(d.tasks.done30)} completed in the last 30 days{d.tasks.on_time !== null ? ` · ${d.tasks.on_time}% on time` : ''}</p>
-      </Card>
-    ),
-  },
-  team: {
-    title: 'Team load', sizes: [4, 6, 8, 12],
-    render: ({ d }) => (
-      <Card title="Team load" desc="Open tasks per person · overdue in red" to="/tasks?open=1">
-        {d.tasks.workload.length ? (
-          <BarList to={(k) => `/tasks?assignee=${k}&open=1`}
-            rows={d.tasks.workload.map((w) => ({ key: String(w.id), label: w.name, value: w.open, risk: w.overdue, tip: w.name }))} />
-        ) : <p className="ix-empty">Shown to users who can see all work.</p>}
-      </Card>
-    ),
-  },
-  compliance: {
-    title: 'Annual compliance', sizes: [4, 6, 8, 12],
-    render: ({ d }) => {
-      const comp = d.compliance;
-      return (
-        <Card title="Annual compliance" desc={`FY ${comp.fy} · ${comp.total} clients`} to="/compliance" link="Tracker">
-          <Ring size={108} title={`Annual compliance FY ${comp.fy}`} center={`${pct(comp.completed, comp.total)}%`} centerSub="done" parts={[
-            { label: 'Completed', value: comp.completed, color: V.ink },
-            { label: 'Ready to file', value: comp.ready, color: V.t1 },
-            { label: 'ITR only', value: comp.itr_only, color: V.t2 },
-            { label: 'Pending', value: comp.pending, color: V.none },
-          ]} />
-          <p className="ix-note">{comp.fee_unpaid} clients with annual fee unpaid · {d.registrations_open} registrations in progress</p>
-        </Card>
-      );
-    },
-  },
-  backlog: {
-    title: 'Filing backlog', sizes: [4, 6, 8, 12],
-    render: ({ d }) => {
-      const comp = d.compliance;
-      return (
-        <Card title="Filing backlog" desc={`Clients still open, FY ${comp.fy}`} to="/compliance" link="Tracker">
-          {comp.items.length ? (
-            <BarList max={Math.max(1, ...comp.items.map((i) => i.applicable))}
-              rows={comp.items.map((i) => ({ key: i.key, label: i.label, value: i.open, tip: `${i.label}: ${i.open} of ${i.applicable} open` }))} />
-          ) : <p className="ix-empty">No open filings.</p>}
-        </Card>
-      );
-    },
-  },
-  clients: {
-    title: 'Clients by entity', sizes: [4, 6, 8, 12],
-    render: ({ d }) => (
-      <Card title="Clients by entity" desc={`${d.clients.active} active · ${d.clients.left} left`} to="/clients" link="Clients">
-        <BarList to={() => '/clients'} rows={d.clients.mix.slice(0, 6).map((m) => ({ key: m.label, label: m.label, value: m.value, tip: m.label }))} />
-      </Card>
-    ),
-  },
-};
+    }
 
-// ---------- the board: packed grid, saved per user, drag to reorder ----------
-const ROW_UNIT = 4; // px; each widget spans as many 4px rows as its content needs, so nothing stretches and no gap is left
-const GAP = 12;
+// ---------- the board: aligned rows, saved per user, drag to reorder ----------
 
 function useLayout() {
   const qc = useQueryClient();
@@ -800,6 +787,7 @@ function Screen({ d, queue, newLeads, onTask, editing }: Ctx & { editing: boolea
           ))}
         </div>
       )}
+      <KpiStrip d={d} />
       <div className={`ix-board${editing ? ' editing' : ''}`}>
         {visible.map((s, i) => (
           <Tile key={s.id} slot={s} editing={editing} dragging={dragId === s.id} over={overId === s.id && dragId !== s.id}
@@ -820,29 +808,18 @@ function Tile({ slot, editing, dragging, over, first, last, children, onDragStar
   onDragStart: () => void; onDragEnd: () => void; onDragOver: () => void; onDrop: () => void;
   onSize: (s: Size) => void; onHide: () => void; onShift: (dir: -1 | 1) => void;
 }) {
-  const inner = useRef<HTMLDivElement>(null);
-  const [span, setSpan] = useState(40);
   const def = WIDGETS[slot.id];
-  useLayoutEffect(() => {
-    const el = inner.current;
-    if (!el) return;
-    const measure = () => setSpan(Math.ceil((el.getBoundingClientRect().height + GAP) / ROW_UNIT));
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
   return (
     <div
       className={`ix-tile${dragging ? ' dragging' : ''}${over ? ' over' : ''}`}
-      style={{ gridColumn: `span ${slot.size}`, gridRowEnd: `span ${span}` }}
+      style={{ gridColumn: `span ${slot.size}` }}
       draggable={editing}
       onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', slot.id); onDragStart(); }}
       onDragEnd={onDragEnd}
       onDragOver={(e) => { if (!editing) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; onDragOver(); }}
       onDrop={(e) => { e.preventDefault(); onDrop(); }}
     >
-      <div ref={inner} className="ix-tile-inner">
+      <div className="ix-tile-inner">
         {editing && (
           <div className="ix-tools">
             <span className="ix-grip" aria-hidden="true"><GripVertical size={14} strokeWidth={1.5} /></span>
