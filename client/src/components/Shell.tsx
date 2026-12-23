@@ -25,7 +25,6 @@ import {
   SlidersHorizontal,
   UsersRound,
   HelpCircle,
-  Gauge,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, qs } from '../lib/api';
@@ -350,10 +349,6 @@ export function Shell() {
             <NavLink to="/" end title={collapsed ? 'Overview' : undefined}>
               <LayoutGrid size={16} strokeWidth={1.5} />
               <span>Overview</span>
-            </NavLink>
-            <NavLink to="/insights" title={collapsed ? 'Insights' : undefined}>
-              <Gauge size={16} strokeWidth={1.5} />
-              <span>Insights</span>
             </NavLink>
             <NavLink to="/my-tasks" title={collapsed ? 'My tasks' : undefined}>
               <ListTodo size={16} strokeWidth={1.5} />

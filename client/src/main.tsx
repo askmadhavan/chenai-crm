@@ -7,8 +7,7 @@ import './styles.css';
 import { AuthProvider, useAuth } from './lib/auth';
 import { Shell } from './components/Shell';
 import { LoginPage } from './pages/LoginPage';
-import { OverviewPage } from './pages/OverviewPage';
-import { InsightsPage } from './pages/InsightsPage';
+import { DashboardPage } from './pages/DashboardPage';
 import { LeadsPage } from './pages/LeadsPage';
 import { RegistrationsPage } from './pages/RegistrationsPage';
 import { ClientsPage } from './pages/ClientsPage';
@@ -60,8 +59,8 @@ function AppRoutes() {
   return (
     <Routes>
       <Route element={<Shell />}>
-        <Route path="/" element={<OverviewPage />} />
-        <Route path="/insights" element={<InsightsPage />} />
+        <Route path="/" element={<DashboardPage />} />
+        <Route path="/insights" element={<Navigate to="/" replace />} />
         <Route path="/my-tasks" element={<TasksPage mineOnly />} />
         <Route path="/tasks" element={<TasksPage />} />
         <Route path="/leads" element={<LeadsPage />} />

@@ -1,13 +1,17 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronRight, RefreshCw } from 'lucide-react';
+import { ChevronRight, Plus, RefreshCw } from 'lucide-react';
 import { api } from '../lib/api';
-import { fmtMonth } from '../lib/format';
-import { ErrorBox, PageHead } from '../components/ui';
+import { useAuth } from '../lib/auth';
+import { fmtDate, fmtMonth, isOverdue } from '../lib/format';
+import { ErrorBox, PageHead, StatusPill } from '../components/ui';
+import { TaskFormModal } from '../components/TaskFormModal';
+import { TaskDrawer } from '../components/TaskDrawer';
 
 /*
- * Insights — "Is work, filing and money on track, and what needs action today?"
+ * Overview — the one dashboard: "Is work, filing and money on track, and what do I act on today?"
+ * Firm-wide figures (GET /api/insights) and the signed-in user's own queue (GET /api/overview) on one screen.
  * Style: accent ladder. The brand blue at full strength only on data marks; its pale tints carry areas;
  * red only on what is at risk (overdue, not filed). One divided KPI strip, sorted bar lists, thin rings
  * with their values in a table, 1px borders and no resting shadows.
@@ -38,6 +42,12 @@ interface Insights {
   attention: { key: string; tone: 'bad' | 'warn' | 'info' | 'neutral'; count: number; amount?: number; month?: string; label: string; to: string }[];
 }
 
+interface Personal {
+  mine: { id: number; reference_no: string; nature_of_work: string; status: string; due_date: string | null; client_name: string; lead_code: string }[];
+  newLeads: { id: number; lead_code: string; name: string; source: string; service_required: string | null; created_at: string }[];
+}
+type TeamTask = Personal['mine'][number] & { assignee_name: string | null };
+
 // ---------- format ----------
 const inr = (v: number) => '₹' + Math.round(v).toLocaleString('en-IN');
 /** Indian compact money: ₹57,000 · ₹1.2L · ₹3.4Cr */
@@ -61,16 +71,16 @@ const V = {
 /** Width of an element, kept current on resize, so SVG charts draw at true pixel size. */
 function useWidth<T extends HTMLElement>() {
   const ref = useRef<T>(null);
-  const [w, setW] = useState(0);
+  const [size, setSize] = useState({ w: 0, h: 0 });
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    setW(el.clientWidth);
-    const ro = new ResizeObserver(([e]) => setW(Math.round(e.contentRect.width)));
+    setSize({ w: el.clientWidth, h: el.clientHeight });
+    const ro = new ResizeObserver(([e]) => setSize({ w: Math.round(e.contentRect.width), h: Math.round(e.contentRect.height) }));
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  return [ref, w] as const;
+  return [ref, size.w, size.h] as const;
 }
 
 // ---------- tooltip: a plain box, label and value per line ----------
@@ -261,8 +271,9 @@ function roundTop(x: number, y: number, w: number, h: number, r: number) {
 /** Monthly GST returns: filed in the brand hue, tax pending in its tint, not filed in red; 2px seams. */
 function GstColumns({ months }: { months: Insights['gst']['months'] }) {
   const t = useTip();
-  const [ref, w] = useWidth<HTMLDivElement>();
-  const h = 276, padL = 28, padB = 24, padT = 24;
+  // the plot fills its card, so a taller neighbour in the row never leaves a blank band under the chart
+  const [ref, w, boxH] = useWidth<HTMLDivElement>();
+  const h = Math.max(236, boxH), padL = 28, padB = 24, padT = 24;
   const max = Math.max(1, ...months.map((m) => m.filed + m.tax_pending + m.not_filed));
   const step = niceStep(max);
   const top = Math.ceil((max + 0.0001) / step) * step;
@@ -273,7 +284,7 @@ function GstColumns({ months }: { months: Insights['gst']['months'] }) {
   const ticks: number[] = [];
   for (let v = step; v <= top; v += step) ticks.push(v);
   return (
-    <div ref={ref} className="ix-plot" style={{ height: h }}>
+    <div ref={ref} className="ix-plot">
       {w > 0 && (
         <svg width={w} height={h} role="img" aria-label="GST returns per month: filed, tax payment pending, not filed">
           {ticks.map((v) => (
@@ -328,34 +339,87 @@ function GstColumns({ months }: { months: Insights['gst']['months'] }) {
 }
 
 // ---------- page ----------
-export function InsightsPage() {
+export function DashboardPage() {
+  const { meta, can, isAdmin } = useAuth();
+  const nav = useNavigate();
+  const [newTaskOpen, setNewTaskOpen] = useState(false);
+  const [taskId, setTaskId] = useState<number | null>(null);
   const q = useQuery({ queryKey: ['insights'], queryFn: () => api<Insights>('/insights'), staleTime: 60_000 });
+  const me = useQuery({ queryKey: ['overview'], queryFn: () => api<Personal>('/overview') });
+  // With nothing of their own open, a manager's most useful queue is the team's overdue work.
+  const teamMode = !!me.data && !me.data.mine?.length && can('view_all');
+  const team = useQuery({
+    queryKey: ['overview-team-overdue'],
+    queryFn: () => api<{ rows: TeamTask[]; total: number }>('/tasks?overdue=1&sort=due&limit=6'),
+    enabled: teamMode,
+  });
   const d = q.data;
   const stamp = q.dataUpdatedAt ? new Date(q.dataUpdatedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : null;
+  const refresh = () => { q.refetch(); me.refetch(); if (teamMode) team.refetch(); };
+
+  const queue = {
+    team: teamMode,
+    rows: (teamMode ? team.data?.rows : me.data?.mine) ?? [],
+    total: teamMode ? team.data?.total ?? 0 : me.data?.mine?.length ?? 0,
+    loading: me.isLoading || (teamMode && team.isLoading),
+    today: meta?.today,
+  };
 
   return (
     <TipLayer>
       <div className="page ix">
+        {isAdmin && !meta?.demo && <SetupBanner />}
         <PageHead
-          title="Insights"
+          title="Overview"
           sub={d ? finding(d) : undefined}
           actions={
             <div className="ix-stamp">
               {stamp && <span>Updated {stamp}</span>}
-              <button type="button" className="btn" onClick={() => q.refetch()} disabled={q.isFetching} aria-label="Refresh insights">
+              <button type="button" className="btn ghost" onClick={refresh} disabled={q.isFetching} aria-label="Refresh">
                 <RefreshCw size={14} strokeWidth={1.5} className={q.isFetching ? 'ix-spin' : undefined} />
-                <span>Refresh</span>
               </button>
+              {can('create') && (
+                <>
+                  <button type="button" className="btn" onClick={() => nav('/leads?new=1')}>
+                    <Plus size={14} strokeWidth={1.5} /><span>New lead</span>
+                  </button>
+                  <button type="button" className="btn primary" onClick={() => setNewTaskOpen(true)}>
+                    <Plus size={14} strokeWidth={1.75} /><span>New task</span>
+                  </button>
+                </>
+              )}
             </div>
           }
         />
         {q.error && <ErrorBox error={q.error} onRetry={() => q.refetch()} />}
-        {q.isLoading && <div className="ix-skel" aria-busy="true" aria-label="Loading insights" />}
-        {d && <Screen d={d} />}
+        {q.isLoading && <div className="ix-skel" aria-busy="true" aria-label="Loading dashboard" />}
+        {d && <Screen d={d} queue={queue} newLeads={me.data?.newLeads ?? []} onTask={setTaskId} />}
+        <TaskFormModal open={newTaskOpen} onClose={() => setNewTaskOpen(false)} />
+        <TaskDrawer taskId={taskId} onClose={() => setTaskId(null)} />
       </div>
     </TipLayer>
   );
 }
+
+/** Admin-only reminder while required go-live steps are still open. */
+function SetupBanner() {
+  const q = useQuery({ queryKey: ['system', 'readiness'], queryFn: () => api<{ remaining_required: number; checks: { title: string; done: boolean; level: string }[] }>('/integrations/readiness'), staleTime: 300_000 });
+  const n = q.data?.remaining_required ?? 0;
+  if (!n) return null;
+  const next = q.data!.checks.find((c) => !c.done && c.level === 'required');
+  return (
+    <div className="callout row" style={{ gap: 12 }}>
+      <span className="small"><b>{n} setup step{n === 1 ? '' : 's'} left before going live.</b> Next: {next?.title}.</span>
+      <div className="spacer" />
+      <Link className="btn sm primary" to="/system">Open checklist</Link>
+    </div>
+  );
+}
+
+const ageOf = (iso: string, today?: string) => {
+  const days = Math.max(0, Math.round((Date.parse((today ?? new Date().toISOString().slice(0, 10)) + 'T00:00:00Z') - Date.parse(iso.slice(0, 10) + 'T00:00:00Z')) / 86_400_000));
+  return days === 0 ? 'Today' : days === 1 ? '1 day' : `${days} days`;
+};
 
 /** The one finding, stated in words under the title. */
 function finding(d: Insights) {
@@ -372,7 +436,12 @@ const ACTION_LABEL: Record<string, string> = {
   leads: 'New leads to assign', invoice: 'Finished work to invoice', kyc: 'Clients with KYC incomplete',
 };
 
-function Screen({ d }: { d: Insights }) {
+function Screen({ d, queue, newLeads, onTask }: {
+  d: Insights;
+  queue: { team: boolean; rows: (Personal['mine'][number] & { assignee_name?: string | null })[]; total: number; loading: boolean; today?: string };
+  newLeads: Personal['newLeads'];
+  onTask: (id: number) => void;
+}) {
   const gm = d.gst.months;
   const g = gm[gm.length - 1];
   const gTotal = g ? g.filed + g.tax_pending + g.not_filed : 0;
@@ -414,8 +483,41 @@ function Screen({ d }: { d: Insights }) {
       </section>
 
       <div className="ix-grid">
-        {/* what to act on, most urgent first */}
-        <Card title="Needs action" desc="Most urgent first" className="ix-c5">
+        {/* the signed-in user's own queue: the most frequent job, one click away */}
+        <Card title={queue.team ? 'Overdue across the team' : 'My open tasks'} desc={queue.team ? 'Oldest due date first' : `${queue.total} assigned to you · earliest due first`}
+          to={queue.team ? '/tasks?overdue=1' : '/my-tasks'} className="ix-c7">
+          {queue.loading ? <div className="ix-skel" style={{ height: 240 }} /> : !queue.rows.length ? (
+            <p className="ix-empty">{queue.team ? 'Nothing is overdue across the team.' : 'No open tasks assigned to you.'}</p>
+          ) : (
+            <table className="ix-table">
+              <thead>
+                <tr><th>Task</th><th>Client</th><th className="num">Due</th><th>Status</th></tr>
+              </thead>
+              <tbody>
+                {queue.rows.slice(0, 6).map((t) => {
+                  const over = isOverdue(t.due_date, t.status, queue.today);
+                  return (
+                    <tr key={t.id} tabIndex={0} onClick={() => onTask(t.id)} onKeyDown={(e) => { if (e.key === 'Enter') onTask(t.id); }}>
+                      <td>
+                        <div className="ix-cell-main" title={t.nature_of_work}>{t.nature_of_work}</div>
+                        <div className="ix-cell-sub">{queue.team && t.assignee_name ? t.assignee_name : t.reference_no}</div>
+                      </td>
+                      <td>
+                        <div className="ix-cell-main" title={t.client_name}>{t.client_name}</div>
+                        <div className="ix-cell-sub">{t.lead_code}</div>
+                      </td>
+                      <td className={`num${over ? ' ix-risk-ink' : ''}`}>{fmtDate(t.due_date)}</td>
+                      <td><StatusPill value={t.status} /></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </Card>
+
+        {/* what to act on across the firm, most urgent first */}
+        <Card title="Needs action" desc="Across the firm · most urgent first" className="ix-c5">
           {d.attention.length ? (
             <ul className="ix-actions">
               {d.attention.map((a) => (
@@ -435,11 +537,44 @@ function Screen({ d }: { d: Insights }) {
           ) : <p className="ix-empty">Nothing needs action. Every task is on time and every invoice is paid.</p>}
         </Card>
 
-        <Card title="GST returns by month" desc={`FY ${d.gst.fy}, active GST clients`} to="/gst" link="Open grid" className="ix-c7"
+        <Card title="GST returns by month" desc={`FY ${d.gst.fy}, active GST clients`} to="/gst" link="Open grid" className="ix-c8"
           right={<Dots items={[{ label: 'Filed', color: V.ink }, { label: 'Tax pending', color: V.t2 }, { label: 'Not filed', color: V.risk }]} />}>
           {gm.length ? <GstColumns months={gm} /> : <p className="ix-empty">No GST returns are due yet this year.</p>}
         </Card>
 
+        <Card title="Leads and clients" desc={`${pct(d.leads.converted, d.leads.total)}% of leads became clients`} to="/leads" link="Leads" className="ix-c4">
+          <BarList max={d.leads.total}
+            rows={[
+              { key: 'captured', label: 'Captured', value: d.leads.total, tip: 'Leads captured' },
+              { key: 'worked', label: 'Worked on', value: worked, sub: `${pct(worked, d.leads.total)}%`, tip: 'Assigned or converted' },
+              { key: 'converted', label: 'Converted', value: d.leads.converted, sub: `${pct(d.leads.converted, d.leads.total)}%`, tip: 'Converted to clients' },
+            ]} />
+          {newLeads.length > 0 && (
+            <div className="ix-sub">
+              <h3>Waiting to be assigned <Link className="ix-link ix-link-sm" to="/leads?status=New">{d.leads.new} new</Link></h3>
+              <ul className="ix-actions">
+                {newLeads.slice(0, 3).map((l) => (
+                  <li key={l.id}>
+                    <Link to={`/leads?open=${l.id}`} className="ix-lead">
+                      <span className="ix-lead-main">
+                        <span className="ix-cell-main">{l.name}</span>
+                        <span className="ix-cell-sub">{l.service_required || l.lead_code}</span>
+                      </span>
+                      <span className="ix-lead-meta">
+                        <span>{l.source}</span>
+                        <span className="ix-faint">{ageOf(l.created_at, queue.today)}</span>
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <div className="ix-sub">
+            <h3>Active clients by entity</h3>
+            <BarList to={() => '/clients'} rows={d.clients.mix.slice(0, 4).map((m) => ({ key: m.label, label: m.label, value: m.value, tip: m.label }))} />
+          </div>
+        </Card>
         <Card title="Open work" desc={`${d.tasks.open} open · ${d.tasks.overdue} overdue (red) · ${d.tasks.done30} completed in 30 days`} to="/tasks?open=1" className="ix-c8">
           <div className="ix-split">
             <div className="ix-sub ix-sub-side">
@@ -459,34 +594,6 @@ function Screen({ d }: { d: Insights }) {
           </div>
         </Card>
 
-        <Card title="Leads and clients" desc={`${pct(d.leads.converted, d.leads.total)}% of leads became clients`} to="/leads" link="Leads" className="ix-c4">
-          <BarList max={d.leads.total}
-            rows={[
-              { key: 'captured', label: 'Captured', value: d.leads.total, tip: 'Leads captured' },
-              { key: 'worked', label: 'Worked on', value: worked, sub: `${pct(worked, d.leads.total)}%`, tip: 'Assigned or converted' },
-              { key: 'converted', label: 'Converted', value: d.leads.converted, sub: `${pct(d.leads.converted, d.leads.total)}%`, tip: 'Converted to clients' },
-            ]} />
-          <div className="ix-sub">
-            <h3>Active clients by entity</h3>
-            <BarList to={() => '/clients'} rows={d.clients.mix.slice(0, 4).map((m) => ({ key: m.label, label: m.label, value: m.value, tip: m.label }))} />
-          </div>
-        </Card>
-        <Card title="Annual compliance" desc={`FY ${comp.fy} · ${comp.total} clients`} to="/compliance" link="Open tracker" className="ix-c8">
-          <div className="ix-split">
-            <Ring vertical title={`Annual compliance FY ${comp.fy}`} center={`${pct(comp.completed, comp.total)}%`} centerSub="complete" parts={[
-              { label: 'Completed', value: comp.completed, color: V.ink },
-              { label: 'Ready to file', value: comp.ready, color: V.t1 },
-              { label: 'ITR only pending', value: comp.itr_only, color: V.t2 },
-              { label: 'Pending', value: comp.pending, color: V.none },
-            ]} />
-            <div className="ix-sub ix-sub-side">
-              <h3>Largest filing backlogs <span className="ix-faint">clients still open</span></h3>
-              <BarList max={Math.max(1, ...comp.items.map((i) => i.applicable))}
-                rows={comp.items.map((i) => ({ key: i.key, label: i.label, value: i.open, tip: `${i.label}: ${i.open} of ${i.applicable} open` }))} />
-            </div>
-          </div>
-        </Card>
-
         <Card title="Fees on finished work" desc="From invoice to cash" to={d.billing ? '/billing' : undefined} link="Billing" className="ix-c4">
           <Ring vertical={!rec} size={rec ? 104 : 132} title="Fees on finished work" center={inrShort(fees)} centerSub="total fees" fmt={inrShort} parts={[
             { label: 'Paid', value: money.paid, color: V.ink },
@@ -499,6 +606,22 @@ function Screen({ d }: { d: Insights }) {
               <BarList fmt={inrShort} rows={rec.buckets.map((b) => ({ key: b.label, label: b.label, value: b.value, tip: `Outstanding ${b.label}` }))} />
             </div>
           )}
+        </Card>
+
+        <Card title="Annual compliance" desc={`FY ${comp.fy} · ${comp.total} clients`} to="/compliance" link="Open tracker" className="ix-c12">
+          <div className="ix-split">
+            <Ring title={`Annual compliance FY ${comp.fy}`} center={`${pct(comp.completed, comp.total)}%`} centerSub="complete" parts={[
+              { label: 'Completed', value: comp.completed, color: V.ink },
+              { label: 'Ready to file', value: comp.ready, color: V.t1 },
+              { label: 'ITR only pending', value: comp.itr_only, color: V.t2 },
+              { label: 'Pending', value: comp.pending, color: V.none },
+            ]} />
+            <div className="ix-sub ix-sub-side">
+              <h3>Largest filing backlogs <span className="ix-faint">clients still open</span></h3>
+              <BarList max={Math.max(1, ...comp.items.map((i) => i.applicable))}
+                rows={comp.items.map((i) => ({ key: i.key, label: i.label, value: i.open, tip: `${i.label}: ${i.open} of ${i.applicable} open` }))} />
+            </div>
+          </div>
         </Card>
 
       </div>
