@@ -118,6 +118,9 @@ const C = {
   teal: 'var(--viz-teal)',
   quiet: 'var(--viz-quiet)',
   seq: ['var(--viz-seq-1)', 'var(--viz-seq-2)', 'var(--viz-seq-3)'],
+  cat: ['var(--viz-cat-1)', 'var(--viz-cat-2)', 'var(--viz-cat-3)', 'var(--viz-cat-4)'],
+  other: 'var(--viz-quiet)',
+  deep: ['#2370CD', '#1757AC', '#0E3D7E'],
 };
 
 // ---------- building blocks ----------
@@ -174,13 +177,13 @@ function Panel({ title, meta, to, toLabel, children, className = '' }: { title: 
 }
 
 // ---------- KPI tiles ----------
-function Kpi({ label, value, sub, to, children, tone }: { label: string; value: string; sub: React.ReactNode; to: string; children?: React.ReactNode; tone?: 'bad' | 'good' }) {
+function Kpi({ label, value, sub, to, children, tone }: { label: string; value: string; sub?: React.ReactNode; to: string; children?: React.ReactNode; tone?: 'bad' | 'good' }) {
   return (
     <Link to={to} className={`ins-kpi${tone ? ` ${tone}` : ''}`}>
       <div className="ins-kpi-label">{label}</div>
       <div className="ins-kpi-value tnum">{value}</div>
       <div className="ins-kpi-viz">{children}</div>
-      <div className="ins-kpi-sub">{sub}</div>
+      {sub && <div className="ins-kpi-sub">{sub}</div>}
     </Link>
   );
 }
@@ -224,7 +227,7 @@ function Meter({ value, max, color, track }: { value: number; max: number; color
 function GstColumns({ months }: { months: Insights['gst']['months'] }) {
   const t = useTip();
   const [ref, w] = useWidth<HTMLDivElement>();
-  const h = 260, padL = 32, padB = 24, padT = 18;
+  const h = 220, padL = 32, padB = 24, padT = 18;
   const max = Math.max(1, ...months.map((m) => m.filed + m.tax_pending + m.not_filed));
   const step = niceStep(max);
   const top = Math.ceil(max / step) * step;
@@ -300,7 +303,7 @@ function roundTop(x: number, y: number, w: number, h: number, r: number) {
 }
 
 /** Horizontal bars with a label column; optional overdue share stacked at the start. */
-function HBars({ rows, max, to }: { rows: { label: React.ReactNode; key: string; value: number; alert?: number; color?: string; tipTitle: string; href?: string }[]; max?: number; to?: (k: string) => string }) {
+function HBars({ rows, max, to, fmt = num }: { rows: { label: React.ReactNode; key: string; value: number; alert?: number; color?: string; tipTitle: string; href?: string }[]; max?: number; to?: (k: string) => string; fmt?: (v: number) => string }) {
   const t = useTip();
   const m = max ?? Math.max(1, ...rows.map((r) => r.value));
   return (
@@ -315,7 +318,7 @@ function HBars({ rows, max, to }: { rows: { label: React.ReactNode; key: string;
                 title: r.tipTitle,
                 rows: r.alert !== undefined
                   ? [{ label: 'Overdue', value: num(alert), color: C.bad }, { label: 'On track', value: num(r.value - alert), color: r.color ?? C.info }]
-                  : [{ label: 'Count', value: num(r.value) }],
+                  : [{ label: 'Value', value: fmt(r.value) }],
               })}>
               <div className="ins-hbar" style={{ width: `${(r.value / m) * 100}%` }}>
                 {alert > 0 && <span style={{ flexGrow: alert, background: C.bad }} />}
@@ -323,13 +326,121 @@ function HBars({ rows, max, to }: { rows: { label: React.ReactNode; key: string;
               </div>
             </div>
             <div className="ins-hbar-val tnum">
-              {num(r.value)}
+              {fmt(r.value)}
               {alert > 0 && <span className="ins-bad-ink"> · {alert}</span>}
             </div>
           </>
         );
         return to ? <Link key={r.key} to={to(r.key)} className="ins-hbar-row">{body}</Link> : <div key={r.key} className="ins-hbar-row">{body}</div>;
       })}
+    </div>
+  );
+}
+
+type Part = { label: string; value: number; color: string };
+
+/** Fold everything past the first `keep` categories into "Other" (categorical hues are never cycled). */
+function topN(rows: LabelValue[], keep = 3): Part[] {
+  const head = rows.slice(0, keep).map((r, i) => ({ label: r.label, value: r.value, color: C.cat[i] }));
+  const rest = rows.slice(keep).reduce((a, r) => a + r.value, 0);
+  return rest > 0 ? [...head, { label: 'Other', value: rest, color: C.other }] : head;
+}
+
+function arc(cx: number, cy: number, R: number, r: number, a0: number, a1: number) {
+  const p = (rad: number, a: number) => `${(cx + rad * Math.cos(a)).toFixed(2)},${(cy + rad * Math.sin(a)).toFixed(2)}`;
+  const large = a1 - a0 > Math.PI ? 1 : 0;
+  return `M${p(R, a0)}A${R},${R} 0 ${large} 1 ${p(R, a1)}L${p(r, a1)}A${r},${r} 0 ${large} 0 ${p(r, a0)}Z`;
+}
+
+/** Donut with the headline number in the hole and a value legend beside it. */
+function Donut({ parts, center, centerSub, title, fmt = num, size = 156 }: { parts: Part[]; center: string; centerSub: string; title: string; fmt?: (v: number) => string; size?: number }) {
+  const t = useTip();
+  const live = parts.filter((p) => p.value > 0);
+  const total = live.reduce((a, p) => a + p.value, 0);
+  const R = size / 2, r = R * 0.66, c = R;
+  let a = -Math.PI / 2;
+  return (
+    <div className="ins-donut">
+      <div className="ins-donut-fig" style={{ width: size, height: size }}>
+        <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} role="img" aria-label={`${title}: ${live.map((p) => `${p.label} ${fmt(p.value)}`).join(', ')}`}>
+          {!total && <circle cx={c} cy={c} r={(R + r) / 2} fill="none" stroke="var(--surface-2)" strokeWidth={R - r} />}
+          {live.map((p, i) => {
+            const sweep = (p.value / total) * Math.PI * 2;
+            const a0 = a, a1 = a + Math.min(sweep, Math.PI * 2 - 0.0001);
+            a += sweep;
+            return (
+              <path key={p.label} d={arc(c, c, R - 2, r, a0, a1)} fill={p.color} stroke="var(--surface)" strokeWidth={live.length > 1 ? 2 : 0}
+                className="ins-slice" style={{ animationDelay: `${i * 60}ms` }}
+                {...tipProps(t, { title, rows: [{ label: p.label, value: `${fmt(p.value)} · ${pct(p.value, total)}%`, color: p.color }] })} />
+            );
+          })}
+        </svg>
+        <div className="ins-donut-center">
+          <b className="tnum">{center}</b>
+          <span>{centerSub}</span>
+        </div>
+      </div>
+      <ul className="ins-donut-legend">
+        {parts.map((p) => (
+          <li key={p.label}>
+            <span className="ins-key" style={{ background: p.color }} />
+            <span className="ins-ellipsis" title={p.label}>{p.label}</span>
+            <b className="tnum">{fmt(p.value)}</b>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** Centered funnel: each stage's width is its share of the first stage. */
+function Funnel({ stages }: { stages: { label: string; value: number }[] }) {
+  const t = useTip();
+  const top = Math.max(1, stages[0]?.value ?? 1);
+  return (
+    <div className="ins-funnel">
+      {stages.map((s, i) => (
+        <div key={s.label} className="ins-funnel-row">
+          <div className="ins-funnel-bar" style={{ width: `${Math.max(28, (s.value / top) * 100)}%`, background: C.deep[Math.min(i, 2)] }}
+            {...tipProps(t, { title: s.label, rows: [{ label: 'Leads', value: `${num(s.value)} · ${pct(s.value, top)}%` }] })}>
+            <span>{s.label}</span>
+            <b className="tnum">{num(s.value)}</b>
+          </div>
+          {i > 0 && <div className="ins-funnel-rate tnum">{pct(s.value, stages[i - 1].value)}%</div>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Simple value columns with the value on each cap (e.g. receivables by age). */
+function ValueColumns({ items, fmt = num, title }: { items: { label: string; value: number; color: string }[]; fmt?: (v: number) => string; title: string }) {
+  const t = useTip();
+  const [ref, w] = useWidth<HTMLDivElement>();
+  const h = 180, padB = 22, padT = 20;
+  const max = Math.max(1, ...items.map((i) => i.value));
+  const band = items.length ? w / items.length : 0;
+  const bw = Math.min(40, band * 0.5);
+  const plotH = h - padB - padT;
+  return (
+    <div ref={ref} className="ins-chart" style={{ minHeight: h }}>
+      {w > 0 && (
+        <svg width={w} height={h} role="img" aria-label={title}>
+          {items.map((it, i) => {
+            const cx = band * i + band / 2;
+            const bh = (it.value / max) * plotH;
+            return (
+              <g key={it.label} className="ins-col" {...tipProps(t, { title, rows: [{ label: it.label, value: fmt(it.value), color: it.color }] })}>
+                <rect x={cx - band / 2} y={padT} width={band} height={plotH} fill="transparent" />
+                <path d={roundTop(cx - bw / 2, padT + plotH - bh, bw, bh, Math.min(4, bh))} fill={it.color} />
+                <text x={cx} y={padT + plotH - bh - 6} textAnchor="middle" className="ins-axis strong">{fmt(it.value)}</text>
+                <text x={cx} y={h - 6} textAnchor="middle" className="ins-axis">{it.label}</text>
+              </g>
+            );
+          })}
+          <line x1={0} x2={w} y1={padT + plotH} y2={padT + plotH} stroke="var(--border-strong)" strokeWidth={1} />
+        </svg>
+      )}
     </div>
   );
 }
@@ -369,216 +480,140 @@ function Skeleton() {
   );
 }
 
+const ATTN_LABEL: Record<string, string> = {
+  overdue: 'Overdue tasks', collect: 'Unpaid invoices', gst: 'GST returns open', docs: 'Docs awaited',
+  leads: 'New leads', invoice: 'To invoice', kyc: 'KYC pending',
+};
+
 function Dashboard({ d }: { d: Insights }) {
   const gm = d.gst.months;
   const lastGst = gm[gm.length - 1];
   const lastTotal = lastGst ? lastGst.filed + lastGst.tax_pending + lastGst.not_filed : 0;
-  const gstPctSeries = gm.map((m) => pct(m.filed, m.filed + m.tax_pending + m.not_filed));
   const comp = d.compliance;
   const money = d.money;
   const moneyTotal = money.not_invoiced + money.pending + money.paid;
   const kycDone = d.clients.active - d.clients.kyc_pending;
-  const workedLeads = d.leads.assigned + d.leads.converted;
+  const rec = money.receivables && money.receivables.total > 0 ? money.receivables : null;
 
   return (
     <>
-      {/* ---- 1. headline numbers ---- */}
+      {/* ---- headline cards ---- */}
       <div className="ins-kpis">
-        <Kpi label="Active clients" value={num(d.clients.active)} to="/clients"
-          sub={<><b>{d.clients.gst}</b> on GST · <b>{d.clients.kyc_pending}</b> KYC pending</>}>
+        <Kpi label="Active clients" value={num(d.clients.active)} to="/clients">
           <Meter value={kycDone} max={d.clients.active} color={C.good} />
-          <div className="ins-kpi-cap">KYC complete {pct(kycDone, d.clients.active)}%</div>
+          <div className="ins-kpi-cap">KYC {pct(kycDone, d.clients.active)}% done</div>
         </Kpi>
-        <Kpi label="Open tasks" value={num(d.tasks.open)} to="/tasks?open=1" tone={d.tasks.overdue ? 'bad' : undefined}
-          sub={<><b className="ins-bad-ink">{d.tasks.overdue} overdue</b> · {d.tasks.due_week} due in 7 days</>}>
+        <Kpi label="Open tasks" value={num(d.tasks.open)} to="/tasks?open=1" tone={d.tasks.overdue ? 'bad' : undefined}>
           <Meter value={d.tasks.overdue} max={d.tasks.open} color={C.bad} />
-          <div className="ins-kpi-cap">{pct(d.tasks.overdue, d.tasks.open)}% past due date</div>
+          <div className="ins-kpi-cap"><span className="ins-bad-ink">{d.tasks.overdue}</span> overdue</div>
         </Kpi>
-        <Kpi label="Waiting for payment" value={inrShort(money.pending)} to="/tasks?payment_status=Invoice+shared+%E2%80%93+payment+pending"
-          sub={<><b>{money.pending_n}</b> invoices · {inrShort(money.not_invoiced)} to invoice</>}>
-          <SegBar height={8} title="Completed work" parts={[
+        <Kpi label="Unpaid invoices" value={inrShort(money.pending)} to="/tasks?payment_status=Invoice+shared+%E2%80%93+payment+pending">
+          <SegBar height={8} title="Fees on finished work" parts={[
             { label: 'Paid', value: money.paid, color: C.good, display: inr(money.paid) },
-            { label: 'Payment pending', value: money.pending, color: C.warn, display: inr(money.pending) },
+            { label: 'Unpaid', value: money.pending, color: C.warn, display: inr(money.pending) },
             { label: 'Not invoiced', value: money.not_invoiced, color: C.quiet, display: inr(money.not_invoiced) },
           ]} />
-          <div className="ins-kpi-cap">{pct(money.paid, moneyTotal)}% of finished work collected</div>
+          <div className="ins-kpi-cap">{pct(money.paid, moneyTotal)}% collected</div>
         </Kpi>
         <Kpi label={lastGst ? `GST filed · ${fmtMonth(lastGst.month)}` : 'GST filed'} value={lastGst ? `${pct(lastGst.filed, lastTotal)}%` : '—'} to="/gst"
-          tone={lastGst && pct(lastGst.filed, lastTotal) >= 90 ? 'good' : undefined}
-          sub={lastGst ? <><b>{lastGst.filed}</b> of {lastTotal} returns · {lastGst.not_filed + lastGst.tax_pending} open</> : 'No GST clients yet'}>
-          <Spark values={gstPctSeries} labels={gm.map((m) => m.month)} />
+          tone={lastGst && pct(lastGst.filed, lastTotal) >= 90 ? 'good' : undefined}>
+          <Spark values={gm.map((m) => pct(m.filed, m.filed + m.tax_pending + m.not_filed))} labels={gm.map((m) => m.month)} />
+          <div className="ins-kpi-cap">{lastGst ? `${lastGst.filed} of ${lastTotal}` : 'Not due yet'}</div>
         </Kpi>
-        <Kpi label="Annual compliance" value={`${pct(comp.completed, comp.total)}%`} to="/compliance"
-          sub={<><b>{comp.completed}</b> of {comp.total} clients completed</>}>
+        <Kpi label="Annual compliance" value={`${pct(comp.completed, comp.total)}%`} to="/compliance">
           <Meter value={comp.completed} max={comp.total} color={C.good} />
-          <div className="ins-kpi-cap">FY {comp.fy} · {comp.ready + comp.itr_only} close to done</div>
+          <div className="ins-kpi-cap">FY {comp.fy}</div>
         </Kpi>
       </div>
 
+      {/* ---- action strip ---- */}
+      {d.attention.length > 0 && (
+        <div className="ins-chips" role="list" aria-label="Needs attention">
+          {d.attention.map((a) => (
+            <Link key={a.key} to={a.to} role="listitem" className={`ins-chip ${a.tone}`} title={`${a.count} ${a.label}${a.month ? ' ' + fmtMonth(a.month) : ''}`}>
+              <b className="tnum">{num(a.count)}</b>
+              <span>{ATTN_LABEL[a.key] ?? a.label}</span>
+            </Link>
+          ))}
+        </div>
+      )}
+
       <div className="ins-grid">
-        {/* ---- 2. what to do now ---- */}
-        <Panel title="Needs attention" meta={d.attention.length ? `${d.attention.length} items` : undefined} className="ins-span-4 ins-attn-panel">
-          {!d.attention.length ? (
-            <div className="ins-empty">Nothing is waiting. Every task is on time and every invoice is paid.</div>
-          ) : (
-            <ol className="ins-attn">
-              {d.attention.map((a) => (
-                <li key={a.key}>
-                  <Link to={a.to} className={`ins-attn-item ${a.tone}`}>
-                    <span className="ins-attn-count tnum">{num(a.count)}</span>
-                    <span className="ins-attn-text">
-                      {a.label}{a.month ? ` ${fmtMonth(a.month)}` : ''}
-                      {a.amount ? <span className="ins-attn-amt tnum"> · {inr(a.amount)}</span> : null}
-                    </span>
-                    <ArrowUpRight size={14} strokeWidth={1.5} className="ins-attn-go" />
-                  </Link>
-                </li>
-              ))}
-            </ol>
-          )}
+        <Panel title="Open work by status" to="/tasks?open=1" className="ins-span-4">
+          <Donut title="Open tasks" center={num(d.tasks.open)} centerSub="open"
+            parts={d.tasks.by_status.slice(0, 3).map((s, i) => ({ label: s.label, value: s.value, color: C.cat[i] }))
+              .concat(d.tasks.by_status.length > 3 ? [{ label: 'Other', value: d.tasks.by_status.slice(3).reduce((a, s) => a + s.value, 0), color: C.other }] : [])} />
         </Panel>
 
-        <Panel title="Where open work is stuck" meta={`${d.tasks.open} open`} to="/tasks?open=1" toLabel="Tasks" className="ins-span-4">
-          {d.tasks.by_status.length ? (
-            <>
-              <HBars
-                to={(k) => `/tasks?status=${encodeURIComponent(k)}`}
-                rows={d.tasks.by_status.map((s) => ({ key: s.label, label: s.label, value: s.value, alert: s.overdue, tipTitle: s.label }))}
-              />
-              <Legend items={[{ label: 'Overdue', color: C.bad }, { label: 'On track', color: C.info }]} />
-            </>
-          ) : <div className="ins-empty">No open tasks.</div>}
-          <div className="ins-foot">
-            <span><b className="tnum">{num(d.tasks.done30)}</b> completed in the last 30 days</span>
-            {d.tasks.on_time !== null && <span><b className="tnum">{d.tasks.on_time}%</b> finished on time</span>}
-          </div>
-        </Panel>
-
-        <Panel title="Team load" meta="Open · overdue" to="/tasks?open=1" toLabel="Tasks" className="ins-span-4">
+        <Panel title="Team load" to="/tasks?open=1" className="ins-span-4">
           {d.tasks.workload.length ? (
             <>
-              <HBars
-                to={(k) => `/tasks?assignee=${k}&open=1`}
+              <HBars to={(k) => `/tasks?assignee=${k}&open=1`}
                 rows={d.tasks.workload.map((w) => ({
                   key: String(w.id),
-                  label: <span className="row" style={{ gap: 8, minWidth: 0 }}><StaffAvatar name={w.name} size={20} /><span className="ins-ellipsis">{w.name}</span></span>,
+                  label: <span className="row" style={{ gap: 8, minWidth: 0 }}><StaffAvatar name={w.name} size={20} /><span className="ins-ellipsis">{w.name.split(' ')[0]}</span></span>,
                   value: w.open, alert: w.overdue, tipTitle: w.name,
-                }))}
-              />
+                }))} />
               <Legend items={[{ label: 'Overdue', color: C.bad }, { label: 'On track', color: C.info }]} />
             </>
-          ) : <div className="ins-empty">Team load is shown to users who can see all work.</div>}
+          ) : <div className="ins-empty">Visible to managers</div>}
         </Panel>
 
-        {/* ---- 3. compliance ---- */}
-        <Panel title="GST filing by month" meta={`FY ${d.gst.fy}`} to="/gst" toLabel="GST grid" className="ins-span-7">
+        <Panel title="Fees: work to cash" to={d.billing ? '/billing' : '/tasks'} className="ins-span-4">
+          <Donut title="Fees on finished work" center={inrShort(moneyTotal)} centerSub="fees" fmt={inrShort} parts={[
+            { label: 'Paid', value: money.paid, color: C.good },
+            { label: 'Unpaid', value: money.pending, color: C.warn },
+            { label: 'Not invoiced', value: money.not_invoiced, color: C.quiet },
+          ]} />
+        </Panel>
+
+        <Panel title="GST filing by month" meta={`FY ${d.gst.fy}`} to="/gst" className="ins-span-8">
           {gm.length ? (
             <>
               <GstColumns months={gm} />
-              <Legend items={[
-                { label: 'Filed', color: C.good, value: lastGst ? num(lastGst.filed) : undefined },
-                { label: 'Tax payment pending', color: C.warn, value: lastGst ? num(lastGst.tax_pending) : undefined },
-                { label: 'Not filed', color: C.bad, value: lastGst ? num(lastGst.not_filed) : undefined },
-              ]} />
-              {lastGst && <div className="ins-note">Counts beside the legend are for {fmtMonth(lastGst.month)}. Hover a column for any month.</div>}
+              <Legend items={[{ label: 'Filed', color: C.good }, { label: 'Tax pending', color: C.warn }, { label: 'Not filed', color: C.bad }]} />
             </>
-          ) : <div className="ins-empty">No GST returns are due yet this year.</div>}
+          ) : <div className="ins-empty">Nothing due yet</div>}
         </Panel>
 
-        <Panel title="Annual compliance" meta={`FY ${comp.fy} · ${comp.total} clients`} to="/compliance" toLabel="Tracker" className="ins-span-5">
-          <div className="ins-big">
-            <span className="tnum">{pct(comp.completed, comp.total)}%</span>
-            <span className="muted">of clients fully completed</span>
-          </div>
-          <SegBar height={16} title={`Annual compliance FY ${comp.fy}`} parts={[
+        <Panel title="Annual compliance" meta={`FY ${comp.fy}`} to="/compliance" className="ins-span-4">
+          <Donut title={`Annual compliance FY ${comp.fy}`} center={`${pct(comp.completed, comp.total)}%`} centerSub="complete" parts={[
             { label: 'Completed', value: comp.completed, color: C.good },
             { label: 'Ready to file', value: comp.ready, color: C.info },
-            { label: 'ITR only pending', value: comp.itr_only, color: C.teal },
+            { label: 'ITR only', value: comp.itr_only, color: C.teal },
             { label: 'Pending', value: comp.pending, color: C.warn },
           ]} />
-          <Legend items={[
-            { label: 'Completed', color: C.good, value: num(comp.completed) },
-            { label: 'Ready to file', color: C.info, value: num(comp.ready) },
-            { label: 'ITR only pending', color: C.teal, value: num(comp.itr_only) },
-            { label: 'Pending', color: C.warn, value: num(comp.pending) },
+        </Panel>
+
+        <Panel title="Lead funnel" to="/leads" className="ins-span-4">
+          <Funnel stages={[
+            { label: 'Captured', value: d.leads.total },
+            { label: 'Worked on', value: d.leads.assigned + d.leads.converted },
+            { label: 'Converted', value: d.leads.converted },
           ]} />
-          {comp.items.length > 0 && (
-            <div>
-              <div className="ins-sub-head">Biggest filing backlogs</div>
-              <HBars
-                to={() => "/compliance"}
-                max={Math.max(...comp.items.map((i) => i.applicable))}
-                rows={comp.items.map((i) => ({ key: i.key, label: i.label, value: i.open, color: C.warn, tipTitle: `${i.label}: ${i.open} of ${i.applicable} clients still open` }))}
-              />
-            </div>
-          )}
-          <div className="ins-foot">
-            <span><b className="tnum">{comp.fee_unpaid}</b> clients with annual fee unpaid</span>
-            <span><b className="tnum">{d.registrations_open}</b> company registrations in progress</span>
-          </div>
         </Panel>
 
-        {/* ---- 4. money, growth, client base ---- */}
-        <Panel title="From finished work to cash" meta={`${inrShort(moneyTotal)} in fees`} to={d.billing ? '/billing' : undefined} toLabel="Billing" className="ins-span-6">
-          <div className="ins-flow">
-            {[
-              { label: 'Not invoiced', v: money.not_invoiced, n: money.not_invoiced_n, color: C.quiet, to: '/tasks?payment_status=Invoice+not+shared' },
-              { label: 'Invoice shared, unpaid', v: money.pending, n: money.pending_n, color: C.warn, to: '/tasks?payment_status=Invoice+shared+%E2%80%93+payment+pending' },
-              { label: 'Paid', v: money.paid, n: money.paid_n, color: C.good, to: '/tasks?payment_status=Payment+done' },
-            ].map((s) => (
-              <Link key={s.label} to={s.to} className="ins-flow-step">
-                <span className="ins-flow-label"><span className="ins-key" style={{ background: s.color }} />{s.label}</span>
-                <span className="ins-flow-value tnum">{inrShort(s.v)}</span>
-                <span className="ins-flow-sub">{num(s.n)} tasks · {pct(s.v, moneyTotal)}%</span>
-              </Link>
-            ))}
-          </div>
-          <SegBar height={16} title="Fees on completed work" parts={[
-            { label: 'Not invoiced', value: money.not_invoiced, color: C.quiet, display: inr(money.not_invoiced) },
-            { label: 'Invoice shared, unpaid', value: money.pending, color: C.warn, display: inr(money.pending) },
-            { label: 'Paid', value: money.paid, color: C.good, display: inr(money.paid) },
-          ]} />
-          <div className="ins-foot col">
-            {money.pending > 0 && <span>Collect next: <b className="tnum">{inr(money.pending)}</b> across {money.pending_n} shared invoices</span>}
-            {money.not_invoiced_n > 0 && <span>Raise invoices for <b className="tnum">{num(money.not_invoiced_n)}</b> finished tasks ({inr(money.not_invoiced)} in fees on record)</span>}
-          </div>
-          {money.receivables && money.receivables.total > 0 && (
-            <div className="ins-aging">
-              <div className="ins-sub-head">GST invoices outstanding by age · {inr(money.receivables.total)}</div>
-              <HBars rows={money.receivables.buckets.map((b, i) => ({
-                key: b.label, label: b.label, value: b.value, color: C.seq[Math.min(2, i)] , tipTitle: `${b.label}: ${inr(b.value)}`,
-              }))} />
-            </div>
-          )}
+        <Panel title="Lead sources" to="/leads" className="ins-span-4">
+          <Donut title="Lead sources" center={num(d.leads.total)} centerSub="leads" parts={topN(d.leads.sources)} />
         </Panel>
 
-        <Panel title="Lead conversion" to="/leads" toLabel="Leads" className="ins-span-3">
-          <div className="ins-big">
-            <span className="tnum">{pct(d.leads.converted, d.leads.total)}%</span>
-            <span className="muted">became clients</span>
-          </div>
-          <HBars
-            max={d.leads.total}
-            rows={[
-              { key: 'captured', label: 'Captured', value: d.leads.total, color: C.seq[0], tipTitle: 'Leads captured' },
-              { key: 'worked', label: 'Worked on', value: workedLeads, color: C.seq[1], tipTitle: 'Assigned or converted' },
-              { key: 'converted', label: 'Converted', value: d.leads.converted, color: C.seq[2], tipTitle: 'Converted to clients' },
-            ]}
-          />
-          <div className="ins-foot col">
-            <span><b className="tnum">{d.leads.new}</b> new waiting · <b className="tnum">{d.leads.dropped}</b> dropped</span>
-            <span>Top source: <b>{d.leads.sources[0]?.label ?? '—'}</b></span>
-          </div>
+        <Panel title="Client mix" to="/clients" className="ins-span-4">
+          <Donut title="Active clients by entity" center={num(d.clients.active)} centerSub="clients" parts={topN(d.clients.mix)} />
         </Panel>
 
-        <Panel title="Client mix" to="/clients" toLabel="Clients" className="ins-span-3">
-          {d.clients.mix.length ? (
-            <HBars rows={d.clients.mix.slice(0, 6).map((m) => ({ key: m.label, label: <span className="ins-ellipsis" title={m.label}>{m.label}</span>, value: m.value, color: C.info, tipTitle: m.label }))} />
-          ) : <div className="ins-empty">No active clients yet.</div>}
-          <div className="ins-foot col">
-            <span><b className="tnum">{d.clients.new30}</b> onboarded in 30 days · <b className="tnum">{d.clients.left}</b> left</span>
-          </div>
-        </Panel>
+        {comp.items.length > 0 && (
+          <Panel title="Filing backlog" meta="clients pending" to="/compliance" className={rec ? 'ins-span-6' : 'ins-span-12'}>
+            <HBars max={Math.max(...comp.items.map((i) => i.applicable))}
+              rows={comp.items.map((i) => ({ key: i.key, label: i.label, value: i.open, color: C.warn, tipTitle: `${i.label}: ${i.open} of ${i.applicable} open` }))} />
+          </Panel>
+        )}
+
+        {rec && (
+          <Panel title="Receivables by age" meta={inrShort(rec.total)} to="/billing" className={comp.items.length ? 'ins-span-6' : 'ins-span-12'}>
+            <ValueColumns title="GST invoices outstanding by age" fmt={inrShort}
+              items={rec.buckets.map((b, i) => ({ label: b.label.replace(' days', 'd'), value: b.value, color: ['#84B9F3', '#338CED', '#1B64BE', '#0E3D7E'][i] }))} />
+          </Panel>
+        )}
       </div>
     </>
   );
