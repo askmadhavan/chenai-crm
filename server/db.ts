@@ -691,6 +691,8 @@ addColumn('users', 'totp_secret_enc', 'TEXT');
 addColumn('users', 'totp_enabled', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('users', 'totp_last_step', 'INTEGER');
 addColumn('users', 'totp_recovery', 'TEXT');
+// Per-user home dashboard layout (widget order, size, hidden), JSON
+addColumn('users', 'dashboard_layout', 'TEXT');
 
 // ---------- tiny helpers ----------
 type Params = Record<string, unknown> | unknown[];

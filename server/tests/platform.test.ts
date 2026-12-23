@@ -97,6 +97,15 @@ test('notifications on assignment, reassignment and completion; mark read', asyn
   assert.equal(prefs.notify_digest, true);
   await ok('PUT', '/auth/preferences', { notify_digest: false }, staffCookie);
   assert.equal((await ok('GET', '/auth/preferences', undefined, staffCookie)).notify_digest, false);
+  // home dashboard layout: default null, saved per user, validated, resettable
+  assert.equal((await ok('GET', '/auth/dashboard-layout', undefined, staffCookie)).layout, null);
+  const layout = [{ id: 'kpis', size: 12, hidden: false }, { id: 'gst', size: 8, hidden: false }, { id: 'fees', size: 4, hidden: true }];
+  await ok('PUT', '/auth/dashboard-layout', { layout }, staffCookie);
+  assert.deepEqual((await ok('GET', '/auth/dashboard-layout', undefined, staffCookie)).layout, layout);
+  assert.equal((await api('PUT', '/auth/dashboard-layout', { layout: [{ id: 'gst', size: 5 }] }, staffCookie)).status, 400);
+  assert.equal((await api('PUT', '/auth/dashboard-layout', { layout: [{ id: 'gst', size: 4 }, { id: 'gst', size: 4 }] }, staffCookie)).status, 400);
+  await ok('PUT', '/auth/dashboard-layout', { layout: null }, staffCookie);
+  assert.equal((await ok('GET', '/auth/dashboard-layout', undefined, staffCookie)).layout, null);
 });
 
 test('bulk actions on tasks and clients; time tracking', async () => {

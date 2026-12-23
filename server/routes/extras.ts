@@ -117,3 +117,28 @@ extras.put('/auth/preferences', requireAuth, (req, res) => {
   if (req.body?.notify_digest !== undefined) run('UPDATE users SET notify_digest = ? WHERE id = ?', [req.body.notify_digest ? 1 : 0, req.user!.id]);
   res.json({ ok: true });
 });
+
+// Home dashboard layout: an ordered list of widgets with a width and a hidden flag. null = the default layout.
+const WIDGET_SIZES = [4, 6, 8, 12];
+extras.get('/auth/dashboard-layout', requireAuth, (req, res) => {
+  const u = get('SELECT dashboard_layout FROM users WHERE id = ?', [req.user!.id]);
+  let layout = null;
+  try { layout = u?.dashboard_layout ? JSON.parse(u.dashboard_layout) : null; } catch { layout = null; }
+  res.json({ layout });
+});
+extras.put('/auth/dashboard-layout', requireAuth, (req, res) => {
+  const raw = req.body?.layout;
+  if (raw === null) { run('UPDATE users SET dashboard_layout = NULL WHERE id = ?', [req.user!.id]); return res.json({ ok: true }); }
+  if (!Array.isArray(raw) || raw.length > 30) throw bad('layout must be a list of at most 30 widgets');
+  const seen = new Set<string>();
+  const layout = raw.map((w: any) => {
+    const id = String(w?.id ?? '');
+    if (!/^[a-z_]{1,32}$/.test(id) || seen.has(id)) throw bad('Invalid or repeated widget id');
+    seen.add(id);
+    const size = Number(w?.size);
+    if (!WIDGET_SIZES.includes(size)) throw bad(`Widget size must be one of ${WIDGET_SIZES.join(', ')}`);
+    return { id, size, hidden: !!w?.hidden };
+  });
+  run('UPDATE users SET dashboard_layout = ? WHERE id = ?', [JSON.stringify(layout), req.user!.id]);
+  res.json({ ok: true });
+});
