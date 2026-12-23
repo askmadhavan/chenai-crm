@@ -61,7 +61,7 @@ function isDue(rt: string, month: string, scheme: string | null) {
   return true;
 }
 
-dashboards.get('/gst', (req, res) => {
+export function buildGst(req: any) {
   const fy = String(req.query.fy || fyOf());
   const months = monthsOfFy(fy);
   const curMonth = today().slice(0, 7);
@@ -99,6 +99,11 @@ dashboards.get('/gst', (req, res) => {
     });
     return { ...c, lines };
   });
+  return { fy, months, rows, counts };
+}
+
+dashboards.get('/gst', (req, res) => {
+  const { fy, months, rows, counts } = buildGst(req);
   const paged = slicePage(rows, req);
   res.json({ fy, months, ...paged, counts });
 });

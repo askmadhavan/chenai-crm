@@ -8,6 +8,7 @@ import { AuthProvider, useAuth } from './lib/auth';
 import { Shell } from './components/Shell';
 import { LoginPage } from './pages/LoginPage';
 import { OverviewPage } from './pages/OverviewPage';
+import { InsightsPage } from './pages/InsightsPage';
 import { LeadsPage } from './pages/LeadsPage';
 import { RegistrationsPage } from './pages/RegistrationsPage';
 import { ClientsPage } from './pages/ClientsPage';
@@ -60,6 +61,7 @@ function AppRoutes() {
     <Routes>
       <Route element={<Shell />}>
         <Route path="/" element={<OverviewPage />} />
+        <Route path="/insights" element={<InsightsPage />} />
         <Route path="/my-tasks" element={<TasksPage mineOnly />} />
         <Route path="/tasks" element={<TasksPage />} />
         <Route path="/leads" element={<LeadsPage />} />

@@ -14,6 +14,7 @@ import { billing } from './routes/billing.ts';
 import { clientRecords } from './routes/client-records.ts';
 import { extras } from './routes/extras.ts';
 import { reports } from './routes/reports.ts';
+import { insights } from './routes/insights.ts';
 import { portal, portalAdmin } from './routes/portal.ts';
 import { quotes } from './routes/quotes.ts';
 import { integrations } from './routes/integrations.ts';
@@ -55,6 +56,7 @@ app.use('/api', (req, res, next) => {
 });
 app.use('/api', loadUser, enforceMfaSetup);
 app.use('/api', core);
+app.use('/api', insights);
 app.use('/api/leads', leads);
 app.use('/api/clients', clients);
 app.use('/api/clients', clientRecords);
