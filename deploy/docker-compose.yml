@@ -9,6 +9,7 @@ services:
     environment:
       CRM_DATA_DIR: /data
       CRM_TRUST_PROXY: "1"
+      CRM_PUBLIC_URL: https://${CRM_DOMAIN}
     volumes:
       - crm-data:/data
   caddy:

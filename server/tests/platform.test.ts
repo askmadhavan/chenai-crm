@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 const PORT = 5900 + Math.floor(Math.random() * 400);
-const HOOK_PORT = PORT + 500, RZP_PORT = PORT + 600;
+let HOOK_PORT = 0, RZP_PORT = 0; // assigned by the OS when the stub servers start
 const BASE = `http://localhost:${PORT}/api`;
 let proc: ChildProcess; let dir: string; let cookie = '';
 let hookServer: http.Server; let rzpServer: http.Server;
@@ -44,7 +44,9 @@ before(async () => {
       if (hookFailNext > 0) { hookFailNext--; res.writeHead(500).end(); return; }
       received.push({ headers: req.headers, body }); res.writeHead(200).end('ok');
     });
-  }).listen(HOOK_PORT);
+  });
+  await new Promise<void>((r) => hookServer.listen(0, '127.0.0.1', r));
+  HOOK_PORT = (hookServer.address() as any).port;
   let n = 0;
   rzpServer = http.createServer((req, res) => {
     let body = ''; req.on('data', (c) => { body += c; });
@@ -56,11 +58,13 @@ before(async () => {
       if (req.method === 'GET' && req.url?.startsWith('/v1/payment_links/')) { res.end(JSON.stringify({ id: req.url.split('/').pop(), status: 'created', amount: -1 })); return; }
       res.end(JSON.stringify({ status: 'cancelled' }));
     });
-  }).listen(RZP_PORT);
+  });
+  await new Promise<void>((r) => rzpServer.listen(0, '127.0.0.1', r));
+  RZP_PORT = (rzpServer.address() as any).port;
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'crm-platform-'));
   proc = spawn(process.execPath, [path.resolve(import.meta.dirname, '..', 'index.ts')], {
     env: { ...process.env, PORT: String(PORT), CRM_DATA_DIR: dir, CRM_ADMIN_PASSWORD: 'Admin12345', CRM_ADMIN_EMAIL: 'admin@test.local',
-      CRM_DISABLE_SCHEDULER: '1', CRM_RAZORPAY_API: `http://localhost:${RZP_PORT}` },
+      CRM_DISABLE_SCHEDULER: '1', CRM_RAZORPAY_API: `http://127.0.0.1:${RZP_PORT}` },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   for (let i = 0; i < 50; i++) { try { await fetch(BASE + '/health'); break; } catch { await wait(200); } }
@@ -198,7 +202,7 @@ test('public API keys: read vs write scope, revocation', async () => {
 });
 
 test('outbound webhooks: signed delivery, filtering, retry after failure', async () => {
-  const wh = await ok('POST', '/integrations/webhooks', { url: `http://localhost:${HOOK_PORT}/hook`, events: ['lead.created', 'invoice.created'] });
+  const wh = await ok('POST', '/integrations/webhooks', { url: `http://127.0.0.1:${HOOK_PORT}/hook`, events: ['lead.created', 'invoice.created'] });
   assert.match(wh.secret, /^whsec_/);
   const ping = await ok('POST', `/integrations/webhooks/${wh.id}/test`, {});
   assert.equal(ping.status, 'sent');
@@ -266,4 +270,26 @@ test('health and system status', async () => {
   assert.equal(typeof s.storage.database_bytes, 'number');
   assert.ok(s.webhooks.sent_24h >= 1);
   assert.ok(Array.isArray(s.errors));
+});
+
+test('go-live checklist and backups', async () => {
+  let r = await ok('GET', '/integrations/readiness');
+  const byKey = (k: string) => r.checks.find((c: any) => c.key === k);
+  assert.equal(byKey('demo').done, true);
+  assert.equal(byKey('firm').done, true, 'firm details were saved in before()');
+  assert.equal(byKey('backups').done, false);
+  assert.equal(byKey('email').done, false);
+  assert.ok(r.remaining_required >= 3);
+  await fails(403, 'GET', '/integrations/readiness', undefined, staffCookie);
+
+  const b = await ok('POST', '/integrations/backups', {});
+  assert.match(b.file, /^crm-\d{8}-\d{4}\.db$/);
+  const list = await ok('GET', '/integrations/backups');
+  assert.equal(list.rows[0].file, b.file);
+  const dl = await api('GET', `/integrations/backups/${b.file}`);
+  assert.equal(dl.status, 200);
+  assert.equal(Buffer.from(dl.data).subarray(0, 15).toString(), 'SQLite format 3');
+  await fails(404, 'GET', '/integrations/backups/..%2Fcrm.db');
+  r = await ok('GET', '/integrations/readiness');
+  assert.equal(byKey('backups').done, true);
 });

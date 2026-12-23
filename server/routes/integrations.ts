@@ -1,12 +1,14 @@
 // Admin: API keys, outbound webhooks, system status. Public: /api/health and /api/docs.
 import { Router } from 'express';
 import crypto from 'node:crypto';
-import { all, get, insert, run } from '../db.ts';
+import { all, get, getSetting, insert, run, setSetting } from '../db.ts';
 import { bad, notFound, requireAdmin, requireAuth } from '../http.ts';
 import { audit, encrypt, sha256 } from '../services/security.ts';
 import { WEBHOOK_EVENTS, deliverWebhooks } from '../services/events.ts';
 import { errorDetail, health, systemStatus } from '../services/monitoring.ts';
 import { API_DOCS_HTML } from './api-docs.ts';
+import { readiness } from '../services/readiness.ts';
+import { BACKUP_DIR, backupPath, listBackups, runBackup } from '../services/backup.ts';
 
 export const integrations = Router();
 
@@ -92,5 +94,21 @@ admin.post('/webhooks/deliveries/:id/retry', async (req, res) => {
 admin.get('/system', (_req, res) => res.json(systemStatus()));
 admin.get('/system/errors/:fp', (req, res) => res.json({ rows: errorDetail(String(req.params.fp)) }));
 admin.delete('/system/errors', (req, res) => { run('DELETE FROM error_log'); audit(req.user!.id, 'system.errors_cleared', 'system', null, null, req.ip); res.json({ ok: true }); });
+
+// ---------- go-live checklist & backups ----------
+admin.get('/readiness', (req, res) => res.json(readiness(req)));
+admin.get('/backups', (_req, res) => res.json({ rows: listBackups(), last: getSetting('backup_last_result', null), dir: BACKUP_DIR }));
+admin.post('/backups', (req, res) => {
+  const r = runBackup();
+  setSetting('backup_last_result', { ok: true, at: new Date().toISOString(), file: r.file, bytes: r.bytes });
+  audit(req.user!.id, 'system.backup', 'system', null, { file: r.file }, req.ip);
+  res.status(201).json(r);
+});
+admin.get('/backups/:file', (req, res) => {
+  const p = backupPath(String(req.params.file));
+  if (!p) throw notFound('Backup');
+  audit(req.user!.id, 'system.backup_download', 'system', null, { file: req.params.file }, req.ip);
+  res.download(p, String(req.params.file));
+});
 
 integrations.use('/integrations', admin);

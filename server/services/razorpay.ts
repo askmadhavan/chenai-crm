@@ -3,7 +3,7 @@
 // Off until an admin enters API keys under Settings → Online payments.
 import crypto from 'node:crypto';
 import { get, getSetting, run, setSetting } from '../db.ts';
-import { bad } from '../http.ts';
+import { bad, HttpError } from '../http.ts';
 import { decrypt, encrypt } from './security.ts';
 import { invoiceDetail, recordPayment } from './billing.ts';
 
@@ -35,8 +35,13 @@ export function saveRazorpay(b: any) {
 async function call(path: string, body?: unknown) {
   const s = stored();
   const auth = Buffer.from(`${s.key_id}:${decrypt<string>(s.key_secret_enc)}`).toString('base64');
-  const r = await fetch(API() + path, { method: body ? 'POST' : 'GET', signal: AbortSignal.timeout(15_000),
-    headers: { Authorization: `Basic ${auth}`, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  let r: Response;
+  try {
+    r = await fetch(API() + path, { method: body ? 'POST' : 'GET', signal: AbortSignal.timeout(15_000),
+      headers: { Authorization: `Basic ${auth}`, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  } catch (e: any) {
+    throw new HttpError(502, `Could not reach Razorpay (${e?.cause?.code || e?.message || 'network error'}). Try again in a minute.`);
+  }
   const data: any = await r.json().catch(() => ({}));
   if (!r.ok) throw bad(`Razorpay: ${data?.error?.description || `HTTP ${r.status}`}`);
   return data;

@@ -996,6 +996,9 @@ hr.sep { border: 0; border-top: 1px solid var(--border); margin: 0; }
   .page-head h1 { font-size: 22px; }
   .page-actions .btn { height: 36px; }
   [data-report-grid] { grid-template-columns: minmax(0, 1fr) !important; }
+  .golive-item { flex-wrap: wrap; }
+  .golive-item > div { flex: 1 1 calc(100% - 40px) !important; }
+  .golive-item .golive-action { margin-left: 27px; }
   /* Dialog and drawer actions wrap instead of pushing buttons off-screen. */
   .ov-foot { flex-wrap: wrap; }
   .ov-foot > .spacer { flex-basis: 100%; height: 0; }

@@ -118,21 +118,33 @@ Caddy serves the app on HTTPS with an automatic certificate. The database, uploa
 
 **Keep `CRM_ENCRYPTION_KEY` somewhere safe outside the server.** Without it, stored portal logins cannot be decrypted.
 
-### One firm per installation
+### Go-live checklist
 
-Each firm runs its own installation (its own server or container, database, documents and encryption key). That keeps every
-firm's client data fully separate and lets each firm back up, restore or move independently. To serve several firms, run one
-container per firm, each with its own domain and `crm-data` volume.
+Sign in as the admin and open **Administration → System**. The go-live checklist shows what is left, with a link to each place to
+fix it (admins also see a reminder on the Overview page until the required steps are done):
+
+1. Change the temporary admin password (asked at first sign-in) and turn on two-step sign-in.
+2. **Settings → Invoicing:** legal name, address, GSTIN, bank account and UPI ID printed on invoices.
+3. **Settings → WhatsApp numbers & email IDs:** add the firm's email account (SMTP, and IMAP for lead capture), press **Test**,
+   then switch **Messaging delivery mode** to **Live**.
+4. **Users & rights:** create a login for each staff member.
+5. **Clients → Import:** load the existing client and compliance sheet.
+6. Recommended: switch on automatic reminders, require two-step sign-in for everyone, keep a copy of the encryption key.
+7. Optional: connect WhatsApp, add Razorpay keys for pay-online links, invite clients to the portal.
 
 ### Backups
+
+The server backs up the database, uploaded documents and the encryption key **every night at 2 am** and keeps the last 30
+copies in `/data/backups` (set `CRM_BACKUP_DIR` to put them on another disk). **Administration → System** shows the backups, has a
+**Back up now** button and lets you download any backup: download one every week and keep it off the server. You can also run
+one by hand:
 
 ```bash
 docker compose -f deploy/docker-compose.yml exec crm node scripts/backup.ts   # in Docker
 npm run backup                                                                # without Docker
 ```
 
-Each run writes a consistent, integrity-checked copy to `data/backups/` (safe while the server is running) and keeps the
-latest 30. Schedule it daily with cron, and copy the backups folder off the server.
+To restore: stop the server, replace `crm.db` in the data folder with the backup file (and `secret.key` if it was lost), start again.
 
 ### Without Docker
 

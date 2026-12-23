@@ -12,6 +12,7 @@ secret.key
 # local env / editor / OS
 .env
 .env.*
+!.env.example
 .DS_Store
 .taste-skill/
 *.log

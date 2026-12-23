@@ -43,7 +43,7 @@ interface OverviewResponse {
 }
 
 export function OverviewPage() {
-  const { meta, can } = useAuth();
+  const { meta, can, isAdmin } = useAuth();
   const nav = useNavigate();
   const [newTaskOpen, setNewTaskOpen] = useState(false);
   const [activeTaskId, setActiveTaskId] = useState<number | null>(null);
@@ -73,6 +73,7 @@ export function OverviewPage() {
 
   return (
     <div className="page stack">
+      {isAdmin && !meta?.demo && <SetupBanner />}
       <PageHead
         title="Overview"
         actions={
@@ -293,6 +294,21 @@ export function OverviewPage() {
 
       <TaskFormModal open={newTaskOpen} onClose={() => setNewTaskOpen(false)} />
       <TaskDrawer taskId={activeTaskId} onClose={() => setActiveTaskId(null)} />
+    </div>
+  );
+}
+
+/** Admin-only reminder while required go-live steps are still open. */
+function SetupBanner() {
+  const q = useQuery({ queryKey: ['system', 'readiness'], queryFn: () => api<{ remaining_required: number; checks: { title: string; done: boolean; level: string }[] }>('/integrations/readiness'), staleTime: 300_000 });
+  const n = q.data?.remaining_required ?? 0;
+  if (!n) return null;
+  const next = q.data!.checks.find((c) => !c.done && c.level === 'required');
+  return (
+    <div className="callout row" style={{ gap: 12 }}>
+      <span className="small"><b>{n} setup step{n === 1 ? '' : 's'} left before going live.</b> Next: {next?.title}.</span>
+      <div className="spacer" />
+      <Link className="btn sm primary" to="/system">Open checklist</Link>
     </div>
   );
 }

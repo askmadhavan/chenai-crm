@@ -7,6 +7,7 @@ import type { Request } from 'express';
 import { all, DATA_DIR, DB_PATH, get, getSetting, insert, run } from '../db.ts';
 import { setErrorLogger } from '../http.ts';
 import { sendInternalEmail } from './messaging.ts';
+import { BACKUP_DIR } from './backup.ts';
 
 const started = Date.now();
 const lastAlert = new Map<string, number>();
@@ -44,8 +45,8 @@ function dirSize(dir: string): number {
 }
 
 export function systemStatus() {
-  const backups = path.join(DATA_DIR, 'backups');
-  const newest = fs.existsSync(backups) ? fs.readdirSync(backups).filter((f) => f.endsWith('.db')).sort().at(-1) : undefined;
+  const backups = BACKUP_DIR;
+  const newest = fs.existsSync(backups) ? fs.readdirSync(backups).filter((f) => /^crm-\d{8}-\d{4}\.db$/.test(f)).sort().at(-1) : undefined;
   return {
     health: health(),
     errors: all(`SELECT fingerprint, MAX(message) AS message, MAX(path) AS path, COUNT(*) AS count, MAX(at) AS last_at, MIN(at) AS first_at

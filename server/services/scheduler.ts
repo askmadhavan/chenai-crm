@@ -12,6 +12,8 @@ import { emailInvoice } from './invoice-mail.ts';
 import { sendScheduledReports } from '../routes/reports.ts';
 import { sendDigests } from './digest.ts';
 import { deliverWebhooks } from './events.ts';
+import { runBackup } from './backup.ts';
+import { logError } from './monitoring.ts';
 
 /** Once a day: raise retainer invoices that have fallen due (emailing those set to auto-email) and send scheduled reports. */
 export async function runDailyJobs(force = false) {
@@ -23,6 +25,23 @@ export async function runDailyJobs(force = false) {
   const reports = await sendScheduledReports();
   const digests = await sendDigests();
   return { invoices: r.created.length, errors: r.errors.length, reports, digests };
+}
+
+/** Nightly backup at 02:00 local time (or the first tick after it), once per day. Off in the demo. */
+export function runNightlyBackup(now = new Date()) {
+  if (process.env.CRM_DEMO === '1' || process.env.CRM_BACKUP_DISABLED === '1') return null;
+  const day = now.toISOString().slice(0, 10);
+  if (now.getHours() < 2 || gs('backup_last_run', '') === day) return null;
+  setSetting('backup_last_run', day);
+  try {
+    const r = runBackup();
+    setSetting('backup_last_result', { ok: true, at: new Date().toISOString(), file: r.file, bytes: r.bytes });
+    return r;
+  } catch (e: any) {
+    setSetting('backup_last_result', { ok: false, at: new Date().toISOString(), error: e.message });
+    logError(e);
+    return null;
+  }
 }
 
 export interface AutoReminderSettings {
@@ -139,6 +158,7 @@ export function startScheduler() {
         const r = await runAutoReminders();
         console.log(`[scheduler] auto reminders sent: ${r.sent}`);
       }
+      runNightlyBackup();
       const daily = await runDailyJobs();
       if (daily && (daily.invoices || daily.errors || daily.reports)) console.log('[scheduler] daily jobs', daily);
       const polled = await pollEmailLeads();
