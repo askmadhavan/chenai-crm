@@ -3,9 +3,12 @@ import { Router } from 'express';
 import { all, get, run, insert, update, getSetting, setSetting } from '../db.ts';
 import {
   HttpError, bad, forbidden, notFound, paginate, requireAdmin, requireAuth, toSessionUser, SESSION_COOKIE, SESSION_DAYS,
-  str, int, bool, taskScope, clientScope, leadScope, can,
+  str, int, bool, taskScope, clientScope, leadScope, can, isDemoAccount,
 } from '../http.ts';
-import { audit, hashPassword, newToken, sha256, validatePassword, verifyPassword } from '../services/security.ts';
+import crypto from 'node:crypto';
+import QRCode from 'qrcode';
+import { audit, decrypt, encrypt, hashPassword, hmac, newToken, sha256, validatePassword, verifyPassword } from '../services/security.ts';
+import { newRecoveryCodes, newTotpSecret, otpauthUri, recoveryLeft, useRecoveryCode, verifyTotp } from '../services/totp.ts';
 import * as C from '../constants.ts';
 import { fyList, fyOf, today, DEFAULT_LEAD_CODE_FORMAT } from '../services/periods.ts';
 import { trackerFy } from '../services/automation.ts';
@@ -17,20 +20,17 @@ export const core = Router();
 
 // ---------- auth ----------
 const attempts = new Map<string, { n: number; until: number }>();
-core.post('/auth/login', (req, res) => {
-  const email = String(req.body?.email || '').trim().toLowerCase();
-  const password = String(req.body?.password || '');
-  const key = `${req.ip}|${email}`;
+function throttle(key: string) {
   const a = attempts.get(key);
   if (a && a.until > Date.now()) throw new HttpError(429, 'Too many attempts. Try again in a few minutes.');
-  const u = get('SELECT * FROM users WHERE email = ?', [email]);
-  if (!u || !u.active || !verifyPassword(password, u.password_hash)) {
-    const n = (a?.n || 0) + 1;
-    attempts.set(key, { n, until: n >= 5 ? Date.now() + 5 * 60_000 : 0 });
-    audit(u?.id, 'auth.login_failed', 'user', u?.id, { email }, req.ip);
-    throw bad('Email or password is incorrect');
-  }
-  attempts.delete(key);
+  return a;
+}
+function failAttempt(key: string) {
+  const n = (attempts.get(key)?.n || 0) + 1;
+  attempts.set(key, { n, until: n >= 5 ? Date.now() + 5 * 60_000 : 0 });
+}
+
+function startSession(req: any, res: any, u: any) {
   const token = DEMO ? signedSessionToken(u.id, SESSION_DAYS) : newToken();
   run(`INSERT INTO sessions (token_hash, user_id, expires_at, user_agent) VALUES (?, ?, datetime('now', '+${SESSION_DAYS} days'), ?)`,
     [sha256(token), u.id, String(req.headers['user-agent'] || '').slice(0, 200)]);
@@ -39,6 +39,101 @@ core.post('/auth/login', (req, res) => {
   audit(u.id, 'auth.login', 'user', u.id, null, req.ip);
   res.cookie(SESSION_COOKIE, token, { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production' && process.env.CRM_INSECURE_COOKIE !== '1', maxAge: SESSION_DAYS * 86400_000, path: '/' });
   res.json({ user: toSessionUser(u) });
+}
+
+// Pending two-step token: proves the password step passed. Valid 5 minutes, bound to the user's password hash.
+const MFA_TTL = 5 * 60_000;
+const mfaToken = (u: any) => { const p = `${u.id}.${Date.now() + MFA_TTL}`; return `${p}.${hmac(`mfa.${p}.${u.password_hash}`)}`; };
+function readMfaToken(t: string) {
+  const m = /^(\d+)\.(\d+)\.([A-Za-z0-9_-]+)$/.exec(String(t || ''));
+  if (!m || Number(m[2]) < Date.now()) return null;
+  const u = get('SELECT * FROM users WHERE id = ? AND active = 1', [Number(m[1])]);
+  if (!u) return null;
+  const expected = Buffer.from(hmac(`mfa.${m[1]}.${m[2]}.${u.password_hash}`));
+  const got = Buffer.from(m[3]);
+  return expected.length === got.length && crypto.timingSafeEqual(expected, got) ? u : null;
+}
+
+core.post('/auth/login', (req, res) => {
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  const password = String(req.body?.password || '');
+  const key = `${req.ip}|${email}`;
+  throttle(key);
+  const u = get('SELECT * FROM users WHERE email = ?', [email]);
+  if (!u || !u.active || !verifyPassword(password, u.password_hash)) {
+    failAttempt(key);
+    audit(u?.id, 'auth.login_failed', 'user', u?.id, { email }, req.ip);
+    throw bad('Email or password is incorrect');
+  }
+  attempts.delete(key);
+  if (u.totp_enabled) return res.json({ mfa_required: true, mfa_token: mfaToken(u) });
+  startSession(req, res, u);
+});
+
+core.post('/auth/mfa', (req, res) => {
+  const u = readMfaToken(req.body?.mfa_token);
+  if (!u) throw new HttpError(401, 'Your sign-in timed out. Enter your password again.');
+  const key = `${req.ip}|mfa|${u.id}`;
+  throttle(key);
+  const code = String(req.body?.code || '').trim();
+  const secret = decrypt<string>(u.totp_secret_enc);
+  const step = secret ? verifyTotp(secret, code, u.totp_last_step) : null;
+  if (step != null) run('UPDATE users SET totp_last_step = ? WHERE id = ?', [step, u.id]);
+  else {
+    const left = /^\d{6}$/.test(code.replace(/\s/g, '')) ? null : useRecoveryCode(u.totp_recovery, code);
+    if (left == null) {
+      failAttempt(key);
+      audit(u.id, 'auth.mfa_failed', 'user', u.id, null, req.ip);
+      throw bad('That code is not valid. Check the time on your phone and try again.');
+    }
+    run('UPDATE users SET totp_recovery = ? WHERE id = ?', [left, u.id]);
+    audit(u.id, 'auth.mfa_recovery_used', 'user', u.id, { remaining: recoveryLeft(left) }, req.ip);
+  }
+  attempts.delete(key);
+  startSession(req, res, u);
+});
+
+// ---------- two-step setup (signed-in user) ----------
+core.get('/auth/mfa', requireAuth, (req, res) => {
+  const u = get('SELECT totp_enabled, totp_recovery FROM users WHERE id = ?', [req.user!.id]);
+  res.json({ enabled: !!u.totp_enabled, recovery_left: recoveryLeft(u.totp_recovery), required: !!getSetting('require_mfa', false) });
+});
+core.post('/auth/mfa/setup', requireAuth, async (req, res) => {
+  if (isDemoAccount(req.user!.email)) throw bad('Two-step sign-in is turned off for the shared demo accounts. Create your own user to try it.');
+  const u = get('SELECT * FROM users WHERE id = ?', [req.user!.id]);
+  if (u.totp_enabled) throw bad('Two-step sign-in is already on. Turn it off first to set up a new phone.');
+  const secret = newTotpSecret();
+  run('UPDATE users SET totp_secret_enc = ?, totp_last_step = NULL WHERE id = ?', [encrypt(secret), u.id]);
+  const uri = otpauthUri(secret, u.email, `${getSetting('firm_name', 'Earendil')} CRM`);
+  res.json({ secret: secret.replace(/(.{4})/g, '$1 ').trim(), uri, qr: await QRCode.toString(uri, { type: 'svg', margin: 1, width: 192 }) });
+});
+core.post('/auth/mfa/enable', requireAuth, (req, res) => {
+  const u = get('SELECT * FROM users WHERE id = ?', [req.user!.id]);
+  if (u.totp_enabled) throw bad('Two-step sign-in is already on');
+  const secret = decrypt<string>(u.totp_secret_enc);
+  if (!secret) throw bad('Start the setup again');
+  const step = verifyTotp(secret, String(req.body?.code || ''));
+  if (step == null) throw bad('That code is not valid. Enter the 6-digit code currently shown in the app.');
+  const rc = newRecoveryCodes();
+  run('UPDATE users SET totp_enabled = 1, totp_last_step = ?, totp_recovery = ? WHERE id = ?', [step, rc.stored, u.id]);
+  audit(u.id, 'auth.mfa_enabled', 'user', u.id, null, req.ip);
+  res.json({ recovery_codes: rc.codes, user: toSessionUser({ ...u, totp_enabled: 1 }) });
+});
+core.post('/auth/mfa/recovery-codes', requireAuth, (req, res) => {
+  const u = get('SELECT * FROM users WHERE id = ?', [req.user!.id]);
+  if (!u.totp_enabled) throw bad('Two-step sign-in is off');
+  if (!verifyPassword(String(req.body?.password || ''), u.password_hash)) throw bad('Password is incorrect');
+  const rc = newRecoveryCodes();
+  run('UPDATE users SET totp_recovery = ? WHERE id = ?', [rc.stored, u.id]);
+  audit(u.id, 'auth.mfa_recovery_regenerated', 'user', u.id, null, req.ip);
+  res.json({ recovery_codes: rc.codes });
+});
+core.post('/auth/mfa/disable', requireAuth, (req, res) => {
+  const u = get('SELECT * FROM users WHERE id = ?', [req.user!.id]);
+  if (!verifyPassword(String(req.body?.password || ''), u.password_hash)) throw bad('Password is incorrect');
+  run('UPDATE users SET totp_enabled = 0, totp_secret_enc = NULL, totp_last_step = NULL, totp_recovery = NULL WHERE id = ?', [u.id]);
+  audit(u.id, 'auth.mfa_disabled', 'user', u.id, null, req.ip);
+  res.json({ ok: true });
 });
 
 core.post('/auth/logout', (req, res) => {
@@ -132,7 +227,7 @@ core.get('/overview', requireAuth, (req, res) => {
 // ---------- users & rights (admin) ----------
 const userOut = (u: any) => ({ id: u.id, name: u.name, email: u.email, mobile: u.mobile, role: u.role, designation: u.designation,
   permissions: JSON.parse(u.permissions || '[]'), reporting_to: u.reporting_to, active: u.active, last_login_at: u.last_login_at,
-  must_change_password: u.must_change_password, created_at: u.created_at });
+  must_change_password: u.must_change_password, created_at: u.created_at, mfa_enabled: !!u.totp_enabled });
 
 core.get('/users', requireAuth, requireAdmin, (_req, res) => {
   res.json({ users: all('SELECT * FROM users ORDER BY role, name').map(userOut), limits: { admins: C.MAX_ADMINS, users: C.MAX_USERS } });
@@ -190,6 +285,15 @@ core.post('/users/:id/reset-password', requireAuth, requireAdmin, (req, res) => 
   res.json({ ok: true });
 });
 
+core.post('/users/:id/reset-mfa', requireAuth, requireAdmin, (req, res) => {
+  const id = Number(req.params.id);
+  if (!get('SELECT id FROM users WHERE id = ?', [id])) throw notFound('User');
+  run('UPDATE users SET totp_enabled = 0, totp_secret_enc = NULL, totp_last_step = NULL, totp_recovery = NULL WHERE id = ?', [id]);
+  run('DELETE FROM sessions WHERE user_id = ?', [id]);
+  audit(req.user!.id, 'user.reset_mfa', 'user', id, null, req.ip);
+  res.json({ ok: true });
+});
+
 // ---------- configurable lists & settings (admin) ----------
 core.post('/referral-sources', requireAuth, requireAdmin, (req, res) => {
   const name = str(req.body?.name, 80);
@@ -228,6 +332,7 @@ core.get('/settings', requireAuth, requireAdmin, (_req, res) => {
     auto_reminders_last_run: getSetting('auto_reminders_last_run', null),
     inbound_email_key: getSetting('inbound_email_key', ''),
     whatsapp_verify_token: getSetting('whatsapp_verify_token', ''),
+    require_mfa: !!getSetting('require_mfa', false),
   });
 });
 core.put('/settings', requireAuth, requireAdmin, (req, res) => {
@@ -252,6 +357,11 @@ core.put('/settings', requireAuth, requireAdmin, (req, res) => {
   }
   if (b.inbound_email_key !== undefined) setSetting('inbound_email_key', String(b.inbound_email_key));
   if (b.whatsapp_verify_token !== undefined) setSetting('whatsapp_verify_token', String(b.whatsapp_verify_token));
+  if (b.require_mfa !== undefined) {
+    if (b.require_mfa && !get('SELECT totp_enabled FROM users WHERE id = ?', [req.user!.id])?.totp_enabled && !isDemoAccount(req.user!.email))
+      throw bad('Turn on two-step sign-in for your own account before requiring it for everyone');
+    setSetting('require_mfa', !!b.require_mfa);
+  }
   audit(req.user!.id, 'settings.update', 'settings', null, Object.keys(b), req.ip);
   res.json({ ok: true });
 });

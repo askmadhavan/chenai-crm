@@ -19,6 +19,9 @@ import { RemindersPage } from './pages/RemindersPage';
 import { UsersPage } from './pages/UsersPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { AuditPage } from './pages/AuditPage';
+import { BillingPage } from './pages/BillingPage';
+import { ReportsPage } from './pages/ReportsPage';
+import { PortalApp } from './portal/PortalApp';
 import { LoadingTable } from './components/ui';
 
 const qc = new QueryClient({
@@ -62,6 +65,8 @@ function AppRoutes() {
         <Route path="/registrations" element={<RegistrationsPage />} />
         <Route path="/clients" element={<ClientsPage />} />
         <Route path="/clients/:id" element={<ClientProfilePage />} />
+        <Route path="/billing" element={<BillingPage />} />
+        <Route path="/reports" element={<ReportsPage />} />
         <Route path="/gst" element={<GstDashboardPage />} />
         <Route path="/compliance" element={<ComplianceDashboardPage />} />
         <Route path="/reminders" element={<RemindersPage />} />
@@ -98,12 +103,19 @@ function AppRoutes() {
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <QueryClientProvider client={qc}>
-      <BrowserRouter>
-        <AuthProvider>
-          <AppRoutes />
+      {window.location.pathname.startsWith('/portal') ? (
+        <>
+          <PortalApp />
           <Toaster position="bottom-right" richColors closeButton />
-        </AuthProvider>
-      </BrowserRouter>
+        </>
+      ) : (
+        <BrowserRouter>
+          <AuthProvider>
+            <AppRoutes />
+            <Toaster position="bottom-right" richColors closeButton />
+          </AuthProvider>
+        </BrowserRouter>
+      )}
     </QueryClientProvider>
   </React.StrictMode>,
 );

@@ -6,6 +6,34 @@ Built to the *Earendil CRM Requirement Specification* (see the PDF in this repo)
 
 Stack: React 19 + Vite (client), Express 5 on Node.js 24+ with the built-in `node:sqlite` (server).
 
+## What's in it
+
+- **Clients, leads and tasks**: client master with directors, group structure and encrypted portal logins; leads from manual
+  entry, WhatsApp and email; tasks whose completion updates the GST and annual compliance trackers automatically.
+- **Billing** (Billing in the menu, needs the *Update payment / invoice status* right): GST tax invoices from completed tasks
+  (CGST + SGST or IGST from the place of supply, SAC codes, amount in words, UPI QR), per-FY serials such as `INV/26-27/0001`
+  that are never reused, payment receipts (part payments, on-account payments, void with reason), client statement of
+  account, outstanding by age, and a "Ready to bill" list. Invoices print or save as PDF from the browser and can be emailed.
+  Each task's payment status follows its invoice. Set the firm's GSTIN, address, bank and UPI ID under **Settings → Invoicing**.
+- **Documents** on every client: upload KYC proofs, returns and acknowledgements (up to 20 MB each). Uploading against a KYC
+  item marks it received. Downloads and deletions are audited.
+- **Timeline & notes** on every client: notes, logged calls and meetings, emails and WhatsApp messages received from the
+  client's contacts, reminders sent, task changes, invoices, payments and documents in one stream.
+- **Retainers** (Billing → Retainers): monthly, quarterly, half-yearly or yearly fixed fees. Invoices are raised each morning on the
+  due date (missed periods are caught up) and can be emailed automatically. Invoice emails carry the invoice as a PDF attachment.
+- **Reports** (Reports in the menu): group revenue, collections, tasks or leads by month, FY, client, service, staff, source and more,
+  with totals, bar indicators and Excel export. Save reports, share them with staff (everyone sees only data they may see), and have
+  them emailed every Monday or on the 1st of the month.
+- **Client portal** at `/portal`: invite a client's contact from the client profile (Client portal access → Invite). They set a
+  password from the emailed link and can see open work and what is waiting on them, completed filings, GST return status,
+  invoices (view, PDF, UPI QR to pay), shared documents, upload documents and message the firm; uploads and messages appear on the
+  client's timeline. Set `CRM_PUBLIC_URL` (e.g. `https://crm.example.in`) so invitation links use your public address.
+- **Calendar sync** (user menu → Calendar sync): a private iCal link with your task due dates and the DSC expiries of clients you
+  own, for Google Calendar, Outlook or Apple Calendar.
+- **Custom fields** (Settings → Custom fields): extra text, number, date, dropdown or yes/no fields on clients and leads.
+- **Two-step sign-in** with any authenticator app, plus recovery codes. Admins can require it for everyone
+  (Settings → Sign-in security) and reset it for a user who loses their phone.
+
 ## Run locally
 
 ```bash
@@ -53,7 +81,10 @@ Demo accounts (password `Demo@1234` unless you set `CRM_DEMO_PASSWORD`):
   accounts are turned off. Visitors can still create new users to try rights management.
 - **No messages leave the system.** Reminders are logged as "simulated"; scheduled reminders and email lead
   polling are off.
-- **Uploads up to 4.5 MB** (Vercel's request-size limit) for the Excel import.
+- **Uploads up to 4.5 MB** (Vercel's request-size limit) for the Excel import and client documents. Uploaded documents
+  live in temporary storage like the rest of the demo data.
+- **Two-step sign-in is off for the shared demo accounts**, so one visitor cannot lock the others out.
+- **Client portal demo:** open `/portal` and use `portal@anandtextiles.example` with the demo password.
 
 ## Going to production
 
@@ -68,7 +99,7 @@ cp deploy/.env.example deploy/.env        # fill in domain, first admin, CRM_ENC
 docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
 ```
 
-Caddy serves the app on HTTPS with an automatic certificate. The database and key live in the `crm-data` volume.
+Caddy serves the app on HTTPS with an automatic certificate. The database, uploaded documents and key live in the `crm-data` volume.
 
 **Keep `CRM_ENCRYPTION_KEY` somewhere safe outside the server.** Without it, stored portal logins cannot be decrypted.
 

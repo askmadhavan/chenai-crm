@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { KeyRound, Plus } from 'lucide-react';
+import { KeyRound, Plus, ShieldOff } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
@@ -18,6 +18,14 @@ export function UsersPage() {
   const qc = useQueryClient();
   const [modalUser, setModalUser] = useState<UserRecord | 'new' | null>(null);
   const [pwUser, setPwUser] = useState<UserRecord | null>(null);
+  const resetMfa = useMutation({
+    mutationFn: (id: number) => api(`/users/${id}/reset-mfa`, { method: 'POST', body: {} }),
+    onSuccess: () => {
+      toast.success('Two-step sign-in reset');
+      qc.invalidateQueries({ queryKey: ['users'] });
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
 
   const q = useQuery({
     queryKey: ['users'],
@@ -80,6 +88,7 @@ export function UsersPage() {
                   <th>Reporting to</th>
                   <th>Rights</th>
                   <th>Status</th>
+                  <th>Two-step</th>
                   <th>Last login</th>
                   <th></th>
                 </tr>
@@ -119,6 +128,9 @@ export function UsersPage() {
                     <td>
                       <StatusPill value={u.active ? 'Active' : 'Left'} />
                     </td>
+                    <td>
+                      <StatusPill value={u.mfa_enabled ? 'On' : 'Off'} tone={u.mfa_enabled ? 'good' : 'neutral'} />
+                    </td>
                     <td className="small tnum nowrap">{fmtDateTime(u.last_login_at)}</td>
                     <td>
                       <div className="row">
@@ -128,6 +140,19 @@ export function UsersPage() {
                         <button type="button" className="btn ghost sm" title="Reset password" onClick={() => setPwUser(u)}>
                           <KeyRound size={13} />
                         </button>
+                        {u.mfa_enabled && (
+                          <button
+                            type="button"
+                            className="btn ghost sm"
+                            title="Reset two-step sign-in (lost phone)"
+                            onClick={() => {
+                              if (window.confirm(`Reset two-step sign-in for ${u.name}? They will sign in with their password only until they set it up again.`))
+                                resetMfa.mutate(u.id);
+                            }}
+                          >
+                            <ShieldOff size={13} />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>

@@ -1,10 +1,13 @@
 // Deterministic demo dataset (fixed PRNG seed): every server instance that builds it gets identical records,
 // which is what lets the Vercel demo run on per-instance SQLite in /tmp. All names are fictitious.
-import { get, insert, run, tx } from './db.ts';
+import { all, get, insert, run, tx } from './db.ts';
 import { hashPassword, encrypt } from './services/security.ts';
 import { createLead } from './services/leads.ts';
 import { onTaskCompleted, ensureRegistration, recomputeOverall, upsertCompliance, type TaskRow } from './services/automation.ts';
 import { newTaskRef, monthsOfFy, fyOf, prevFy } from './services/periods.ts';
+
+import { createInvoice, recordPayment, saveBillingSettings, savePlan } from './services/billing.ts';
+import { saveField, saveValues } from './services/custom-fields.ts';
 
 export function seedDemo() {
   let seed = 42;
@@ -147,5 +150,47 @@ export function seedDemo() {
       }
     });
   });
+  seedDemoBilling();
   return { clients: get('SELECT COUNT(*) n FROM clients').n, tasks: get('SELECT COUNT(*) n FROM tasks').n, leads: get('SELECT COUNT(*) n FROM leads').n };
+}
+
+/** A few months of GST invoices and receipts so the Billing pages have something to show. */
+function seedDemoBilling() {
+  saveBillingSettings({ legal_name: 'Earendil Associates', gst_registered: true, gstin: '33AAFFE1234K1Z2', pan: 'AAFFE1234K', state_code: '33',
+    address: '2nd Floor, 14 Cathedral Road\nGopalapuram, Chennai 600086', email: 'accounts@earendil.local', phone: '+91 44 4000 1234',
+    bank_name: 'HDFC Bank', account_name: 'Earendil Associates', account_no: '50200012345678', ifsc: 'HDFC0000123', upi_id: 'earendil@hdfcbank' });
+  // Typical professional fees by category; give a slice of completed work a fee, then bill most of it.
+  const FEES: Record<string, number> = { ROC: 4500, Accounts: 15000, 'Income tax': 6000, Registration: 12000, GST: 1500, Other: 3000 };
+  const done = all(`SELECT t.id, t.client_id, t.nature_of_work, tt.category FROM tasks t LEFT JOIN task_types tt ON tt.id = t.task_type_id
+    WHERE t.status = 'Completed' AND t.client_id IS NOT NULL AND t.invoice_no IS NULL AND COALESCE(t.payment_status, 'Invoice not shared') = 'Invoice not shared'
+      AND COALESCE(tt.category, 'Other') != 'GST' ORDER BY t.id DESC LIMIT 40`);
+  for (const t of done) run('UPDATE tasks SET fee_amount = COALESCE(fee_amount, ?) WHERE id = ?', [FEES[t.category] ?? 3000, t.id]);
+  const candidates = all(`SELECT id, client_id, nature_of_work, fee_amount FROM tasks WHERE id IN (${done.map((t) => t.id).join(',') || 0}) ORDER BY id LIMIT 30`);
+  const byClient = new Map<number, any[]>();
+  for (const t of candidates) byClient.set(t.client_id, [...(byClient.get(t.client_id) || []), t]);
+  const day = (n: number) => new Date(Date.now() - n * 86400_000).toISOString().slice(0, 10);
+  const groups = [...byClient.entries()].slice(0, 12);
+  let k = 0;
+  for (const [clientId, ts] of groups) {
+    const age = 6 + (groups.length - 1 - k) * 9; // oldest first so serials follow invoice dates; spread over ~3.5 months
+    const id = createInvoice({ client_id: clientId, invoice_date: day(age), lines: ts.slice(0, 3).map((t) => ({ task_id: t.id, description: t.nature_of_work, rate: t.fee_amount })) }, 1);
+    const inv = get('SELECT * FROM invoices WHERE id = ?', [id]);
+    if (k % 3 === 0) recordPayment({ invoice_id: id, amount: inv.total, paid_on: day(Math.max(0, age - 5)), mode: 'UPI', reference: `UTR${4100000 + k}` }, 1);
+    else if (k % 3 === 1) recordPayment({ invoice_id: id, amount: Math.round(inv.total / 2), paid_on: day(Math.max(0, age - 3)), mode: 'Bank transfer (NEFT/RTGS/IMPS)', reference: `NEFT${880000 + k}` }, 1);
+    k++;
+  }
+  // Retainers, a custom field, a saved report and a client-portal login for the first client.
+  const nextMonth1 = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() + 1, 1)).toISOString().slice(0, 10);
+  for (const [cid, desc, amt, freq] of [[1, 'Monthly accounting & GST compliance retainer', 8000, 'monthly'], [2, 'Quarterly accounting retainer', 18000, 'quarterly'],
+    [4, 'Annual ROC & ITR compliance retainer', 45000, 'yearly']] as const)
+    if (get('SELECT 1 FROM clients WHERE id = ?', [cid])) savePlan({ client_id: cid, description: desc, amount: amt, frequency: freq, next_date: nextMonth1 }, 1);
+  saveField({ entity: 'client', label: 'Industry', type: 'select', options: ['Manufacturing', 'Trading', 'Services', 'Technology', 'Food & hospitality'] });
+  saveField({ entity: 'client', label: 'Annual turnover (₹ lakh)', type: 'number' });
+  saveField({ entity: 'lead', label: 'Expected fee (₹)', type: 'number' });
+  saveValues('client', 1, { industry: 'Manufacturing', annual_turnover_lakh: 420 }, false);
+  insert('saved_reports', { name: 'Revenue by service category', user_id: 1, shared: 1,
+    config: JSON.stringify({ dataset: 'revenue', group_by: ['category'], measures: ['total', 'invoices'], sort: 'value', range: 'this_fy' }) });
+  insert('saved_reports', { name: 'Tasks completed by staff this month', user_id: 1, shared: 1,
+    config: JSON.stringify({ dataset: 'tasks', group_by: ['staff'], measures: ['completed', 'overdue', 'on_time'], sort: 'value', range: 'this_month' }) });
+  insert('portal_users', { client_id: 1, name: 'Anand (promoter)', email: 'portal@anandtextiles.example', password_hash: hashPassword(process.env.CRM_DEMO_PASSWORD || 'Demo@1234'), created_by: 1 });
 }

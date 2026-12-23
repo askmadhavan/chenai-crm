@@ -15,6 +15,7 @@ interface TaskDetailResponse {
   history: HistoryEntry[];
   reminders: ReminderRecord[];
   followups: FollowupEntry[];
+  invoice: { id: number; invoice_no: string; status: string; total: number; amount_paid: number } | null;
 }
 
 export function TaskDrawer({
@@ -62,6 +63,7 @@ export function TaskDrawer({
   });
 
   const t = q.data?.task;
+  const invoice = q.data?.invoice ?? null;
 
   useEffect(() => {
     if (!t) return;
@@ -484,8 +486,22 @@ export function TaskDrawer({
                 <div className="callout">
                   Payment status activates automatically when task status is set to <strong>Completed</strong> and defaults to <strong>Invoice not shared</strong>.
                 </div>
+              ) : invoice ? (
+                <div className="callout">
+                  Billed on invoice{' '}
+                  <Link className="mono" to={`/billing?invoice=${invoice.id}`}>
+                    {invoice.invoice_no}
+                  </Link>{' '}
+                  ({invoice.status.toLowerCase()}). Payments are recorded against the invoice in Billing, and this task updates automatically.
+                </div>
               ) : (
                 <div className="stack-sm">
+                  {canBilling && (
+                    <div className="callout small">
+                      Not on an invoice yet.{' '}
+                      <Link to={`/billing?tab=unbilled`}>Create a GST invoice in Billing</Link>, or record a payment manually below.
+                    </div>
+                  )}
                   <div className="grid g2">
                     <div className="field">
                       <label>Payment stage</label>

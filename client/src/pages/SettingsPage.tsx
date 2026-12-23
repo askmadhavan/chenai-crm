@@ -7,6 +7,7 @@ import { useAuth } from '../lib/auth';
 import { fmtDateTime } from '../lib/format';
 import type { ChannelRecord } from '../lib/types';
 import { ErrorBox, LoadingTable, Modal, PageHead, StatusPill } from '../components/ui';
+import { CustomFieldsSettings } from '../components/Extras';
 
 interface SettingsResponse {
   firm_name: string;
@@ -259,6 +260,10 @@ export function SettingsPage() {
               </div>
             </div>
           </div>
+
+          <InvoicingSettingsPanel />
+          <SecuritySettingsPanel />
+          <CustomFieldsSettings />
 
           {/* Channels & Webhooks */}
           <div className="panel">
@@ -684,5 +689,140 @@ function ChannelTestModal({ channel, onClose }: { channel: ChannelRecord; onClos
         )}
       </div>
     </Modal>
+  );
+}
+
+// ---------------------------------------------------------------- invoicing & security
+interface BillingSettingsForm {
+  gst_registered: boolean;
+  legal_name: string; gstin: string; pan: string; state_code: string; address: string; email: string; phone: string;
+  bank_name: string; account_name: string; account_no: string; ifsc: string; upi_id: string;
+  invoice_prefix: string; receipt_prefix: string; default_sac: string; default_gst_rate: number; payment_terms_days: number; footer_note: string;
+}
+
+function InvoicingSettingsPanel() {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ['billing', 'settings'], queryFn: () => api<BillingSettingsForm>('/billing/settings') });
+  const meta = useQuery({ queryKey: ['billing', 'meta'], queryFn: () => api<{ states: { code: string; name: string }[]; gstRates: number[] }>('/billing/meta') });
+  const [f, setF] = useState<BillingSettingsForm | null>(null);
+  useEffect(() => { if (q.data) setF(q.data); }, [q.data]);
+  const save = useMutation({
+    mutationFn: () => api('/billing/settings', { method: 'PUT', body: f }),
+    onSuccess: () => { toast.success('Invoicing settings saved'); qc.invalidateQueries({ queryKey: ['billing'] }); },
+    onError: (e: Error) => toast.error(e.message),
+  });
+  if (!f) return null;
+  const set = (patch: Partial<BillingSettingsForm>) => setF({ ...f, ...patch });
+  const text = (k: keyof BillingSettingsForm, label: string, opts: { mono?: boolean; max?: number; upper?: boolean; placeholder?: string } = {}) => (
+    <div className="field">
+      <label>{label}</label>
+      <input
+        className={`input${opts.mono ? ' mono' : ''}`}
+        maxLength={opts.max}
+        placeholder={opts.placeholder}
+        value={String(f[k] ?? '')}
+        onChange={(e) => set({ [k]: opts.upper ? e.target.value.toUpperCase() : e.target.value } as any)}
+      />
+    </div>
+  );
+  return (
+    <div className="panel">
+      <div className="panel-head">
+        <h2>Invoicing: firm GST details, bank and numbering</h2>
+        <div className="spacer" />
+        <button type="button" className="btn sm primary" disabled={save.isPending} onClick={() => save.mutate()}>
+          {save.isPending ? 'Saving…' : 'Save invoicing'}
+        </button>
+      </div>
+      <div className="panel-body stack-sm">
+        <label className="check">
+          <input type="checkbox" checked={f.gst_registered} onChange={(e) => set({ gst_registered: e.target.checked })} />
+          <span>Firm is registered under GST (tax invoices with CGST/SGST or IGST). Untick to issue bills of supply without tax.</span>
+        </label>
+        <div className="grid g3">
+          {text('legal_name', 'Legal name on invoices', { max: 160 })}
+          {f.gst_registered && text('gstin', 'Firm GSTIN', { mono: true, max: 15, upper: true, placeholder: '33ABCDE1234F1Z5' })}
+          {text('pan', 'Firm PAN', { mono: true, max: 10, upper: true })}
+        </div>
+        <div className="grid g3">
+          <div className="field span2">
+            <label>Address</label>
+            <textarea className="input" rows={2} maxLength={500} value={f.address} onChange={(e) => set({ address: e.target.value })} />
+          </div>
+          <div className="field">
+            <label>State (for place of supply)</label>
+            <select className="input" value={f.state_code} onChange={(e) => set({ state_code: e.target.value })}>
+              {(meta.data?.states || []).map((s) => (
+                <option key={s.code} value={s.code}>{s.code} · {s.name}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+        <div className="grid g3">
+          {text('email', 'Billing email', { max: 120 })}
+          {text('phone', 'Phone', { max: 30 })}
+          {text('upi_id', 'UPI ID (QR on invoices)', { mono: true, max: 80, placeholder: 'firm@okhdfcbank' })}
+        </div>
+        <div className="grid g4">
+          {text('bank_name', 'Bank', { max: 80 })}
+          {text('account_name', 'Account name', { max: 120 })}
+          {text('account_no', 'Account number', { mono: true, max: 30 })}
+          {text('ifsc', 'IFSC', { mono: true, max: 11, upper: true })}
+        </div>
+        <div className="grid g4">
+          {text('invoice_prefix', 'Invoice prefix', { mono: true, max: 6, upper: true })}
+          {text('receipt_prefix', 'Receipt prefix', { mono: true, max: 6, upper: true })}
+          {text('default_sac', 'Default SAC', { mono: true, max: 8 })}
+          <div className="field">
+            <label>Default GST rate</label>
+            <select className="input" value={f.default_gst_rate} onChange={(e) => set({ default_gst_rate: Number(e.target.value) })}>
+              {(meta.data?.gstRates || [0, 5, 12, 18, 28]).map((r) => <option key={r} value={r}>{r}%</option>)}
+            </select>
+          </div>
+        </div>
+        <div className="grid g3">
+          <div className="field">
+            <label>Payment terms (days)</label>
+            <input className="input" type="number" min={0} max={180} value={f.payment_terms_days} onChange={(e) => set({ payment_terms_days: Number(e.target.value) })} />
+          </div>
+          <div className="field span2">
+            <label>Footer note</label>
+            <input className="input" maxLength={300} value={f.footer_note} onChange={(e) => set({ footer_note: e.target.value })} />
+          </div>
+        </div>
+        <p className="small muted">
+          Numbers run per financial year, e.g. <span className="mono">{f.invoice_prefix}/26-27/0001</span>, and are never reused. Cancelled invoices keep their number.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function SecuritySettingsPanel() {
+  const qc = useQueryClient();
+  const { user } = useAuth();
+  const q = useQuery({ queryKey: ['settings'], queryFn: () => api<{ require_mfa?: boolean }>('/settings') });
+  const save = useMutation({
+    mutationFn: (require_mfa: boolean) => api('/settings', { method: 'PUT', body: { require_mfa } }),
+    onSuccess: (_r, v) => { toast.success(v ? 'Two-step sign-in is now required for everyone' : 'Two-step sign-in is optional'); qc.invalidateQueries({ queryKey: ['settings'] }); },
+    onError: (e: Error) => toast.error(e.message),
+  });
+  const on = !!q.data?.require_mfa;
+  return (
+    <div className="panel">
+      <div className="panel-head">
+        <h2>Sign-in security</h2>
+      </div>
+      <div className="panel-body stack-sm">
+        <label className="check">
+          <input type="checkbox" checked={on} disabled={save.isPending} onChange={(e) => save.mutate(e.target.checked)} />
+          <span>Require two-step sign-in (authenticator app) for every user</span>
+        </label>
+        <p className="small muted">
+          Users without it are asked to set it up at their next sign-in and cannot open any page until they do.
+          {!user?.mfa_enabled && ' Turn it on for your own account first (user menu → Two-step sign-in).'} If someone loses their phone, reset it from Users & rights.
+        </p>
+      </div>
+    </div>
   );
 }

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bell, Copy, Edit2, Eye, EyeOff, Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -17,6 +17,8 @@ import type {
   ReminderRecord,
   TaskRecord,
 } from '../lib/types';
+import { ClientBillingPanel, ClientDocumentsPanel, ClientTimelinePanel } from '../components/ClientPanels';
+import { CustomFieldsCard, PortalAccessCard } from '../components/Extras';
 import { AutoMark, CopyCode, EmptyState, ErrorBox, LoadingTable, Modal, StaffAvatar, StatusPill } from '../components/ui';
 import { ClientFormModal } from './ClientsPage';
 import { TaskFormModal } from '../components/TaskFormModal';
@@ -38,6 +40,7 @@ interface ClientProfileResponse {
     outstanding_amount: number;
     advance_received: number;
     outstanding_unpriced?: number;
+    unbilled_count?: number;
     next_due: { date: string; what: string; overdue?: boolean } | null;
   };
   tasks: TaskRecord[];
@@ -90,7 +93,10 @@ export function ClientProfilePage() {
 
   const [fy, setFy] = useState('');
   const [cfy, setCfy] = useState('');
-  const [tab, setTab] = useState<'tasks' | 'compliance' | 'kyc' | 'followups' | 'reminders' | 'activity'>('tasks');
+  const [searchParams] = useSearchParams();
+  const [tab, setTab] = useState<'tasks' | 'timeline' | 'billing' | 'documents' | 'compliance' | 'kyc' | 'followups' | 'reminders' | 'activity'>(
+    () => (searchParams.get('tab') as any) || 'tasks',
+  );
 
   // task history filters
   const [tStatus, setTStatus] = useState('');
@@ -333,15 +339,16 @@ export function ClientProfilePage() {
           <div className="v">{d.tiles.overdue}</div>
           <div className="k">Overdue tasks</div>
         </div>
-        <div className="kpi">
+        <button type="button" className="kpi" style={{ textAlign: 'left' }} disabled={!can('billing')} onClick={() => setTab('billing')}>
           <div className="v">{fmtMoney(d.tiles.outstanding_amount)}</div>
           <div className="k">
             Outstanding invoices ({d.tiles.outstanding_count})
             {d.tiles.outstanding_unpriced ? (
               <span className="faint"> · {d.tiles.outstanding_unpriced} without an amount</span>
             ) : null}
+            {d.tiles.unbilled_count ? <span className="faint"> · {d.tiles.unbilled_count} completed not billed</span> : null}
           </div>
-        </div>
+        </button>
         <div className="kpi">
           <div className="v">{fmtMoney(d.tiles.advance_received)}</div>
           <div className="k">Advance received</div>
@@ -582,6 +589,11 @@ export function ClientProfilePage() {
         </div>
       </div>
 
+      <div className="grid g2" style={{ alignItems: 'start' }}>
+        <CustomFieldsCard entity="client" id={c.id} />
+        <PortalAccessCard clientId={c.id} defaultName={c.poc_name} defaultEmail={c.poc_email} />
+      </div>
+
       {/* Directors (3.1) */}
       <div className="panel">
         <div className="panel-head">
@@ -698,6 +710,17 @@ export function ClientProfilePage() {
         <div className="tabs" style={{ padding: '0 16px' }}>
           <button type="button" aria-selected={tab === 'tasks'} onClick={() => setTab('tasks')}>
             Task history <span className="count">{d.tasks.length}</span>
+          </button>
+          <button type="button" aria-selected={tab === 'timeline'} onClick={() => setTab('timeline')}>
+            Timeline & notes
+          </button>
+          {can('billing') && (
+            <button type="button" aria-selected={tab === 'billing'} onClick={() => setTab('billing')}>
+              Billing
+            </button>
+          )}
+          <button type="button" aria-selected={tab === 'documents'} onClick={() => setTab('documents')}>
+            Documents
           </button>
           <button type="button" aria-selected={tab === 'compliance'} onClick={() => setTab('compliance')}>
             GST & Compliance status
@@ -1010,6 +1033,10 @@ export function ClientProfilePage() {
         )}
 
         {tab === 'kyc' && d.kyc && <KycPanel clientId={c.id} kyc={d.kyc} editable={can('edit')} />}
+
+        {tab === 'timeline' && <ClientTimelinePanel clientId={c.id} />}
+        {tab === 'billing' && can('billing') && <ClientBillingPanel clientId={c.id} />}
+        {tab === 'documents' && <ClientDocumentsPanel clientId={c.id} kycItems={d.kyc?.items || []} tasks={d.tasks} />}
 
         {tab === 'activity' && (
           <div className="panel-body">

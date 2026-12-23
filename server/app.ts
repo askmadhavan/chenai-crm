@@ -1,7 +1,7 @@
 import express from 'express';
 import path from 'node:path';
 import fs from 'node:fs';
-import { errorHandler, loadUser } from './http.ts';
+import { enforceMfaSetup, errorHandler, loadUser } from './http.ts';
 import { bootstrap } from './bootstrap.ts';
 import { core } from './routes/core.ts';
 import { leads } from './routes/leads.ts';
@@ -10,6 +10,11 @@ import { tasks } from './routes/tasks.ts';
 import { dashboards } from './routes/dashboards.ts';
 import { reminders, webhooks } from './routes/reminders.ts';
 import { excel } from './routes/excel.ts';
+import { billing } from './routes/billing.ts';
+import { clientRecords } from './routes/client-records.ts';
+import { extras } from './routes/extras.ts';
+import { reports } from './routes/reports.ts';
+import { portal, portalAdmin } from './routes/portal.ts';
 
 import { DEMO } from './demo.ts';
 import { seedDemo } from './demo-seed.ts';
@@ -45,10 +50,16 @@ app.use('/api', (req, res, next) => {
     return res.status(403).json({ error: 'Cross-origin request blocked' });
   next();
 });
-app.use('/api', loadUser);
+app.use('/api', loadUser, enforceMfaSetup);
 app.use('/api', core);
 app.use('/api/leads', leads);
 app.use('/api/clients', clients);
+app.use('/api/clients', clientRecords);
+app.use('/api/billing', billing);
+app.use('/api/reports', reports);
+app.use('/api/portal', portal);
+app.use('/api', portalAdmin);
+app.use('/api', extras);
 app.use('/api/tasks', tasks);
 app.use('/api/dashboards', dashboards);
 app.use('/api/reminders', reminders);

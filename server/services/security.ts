@@ -19,6 +19,8 @@ function loadKey(): Buffer {
   return Buffer.from(fs.readFileSync(file, 'utf8').trim(), 'base64');
 }
 const KEY = loadKey();
+/** Keyed MAC for short-lived server-issued tokens (e.g. the pending two-step sign-in token). */
+export const hmac = (data: string) => crypto.createHmac('sha256', KEY).update(data).digest('base64url');
 
 export function encrypt(value: unknown): string | null {
   if (value === null || value === undefined || value === '') return null;

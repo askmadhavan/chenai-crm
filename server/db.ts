@@ -413,6 +413,189 @@ CREATE TABLE IF NOT EXISTS kyc_documents (
 CREATE INDEX IF NOT EXISTS idx_kyc_client ON kyc_documents(client_id);
 `);
 
+// Billing: GST tax invoices, payment receipts and the client ledger built from them.
+db.exec(`
+CREATE TABLE IF NOT EXISTS invoices (
+  id INTEGER PRIMARY KEY,
+  invoice_no TEXT NOT NULL UNIQUE,
+  client_id INTEGER NOT NULL REFERENCES clients(id),
+  invoice_date TEXT NOT NULL,
+  due_date TEXT,
+  place_of_supply TEXT,            -- 2-digit state code
+  supply_type TEXT NOT NULL DEFAULT 'intra',  -- intra (CGST+SGST) | inter (IGST) | none (firm not GST registered)
+  bill_to_name TEXT, bill_to_address TEXT, bill_to_gstin TEXT,
+  subtotal REAL NOT NULL DEFAULT 0,
+  cgst REAL NOT NULL DEFAULT 0, sgst REAL NOT NULL DEFAULT 0, igst REAL NOT NULL DEFAULT 0,
+  total REAL NOT NULL DEFAULT 0,
+  amount_paid REAL NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'Issued',      -- Issued | Partially paid | Paid | Cancelled
+  notes TEXT,
+  cancel_reason TEXT,
+  emailed_at TEXT,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_invoices_client ON invoices(client_id);
+CREATE INDEX IF NOT EXISTS idx_invoices_status ON invoices(status, due_date);
+CREATE TRIGGER IF NOT EXISTS invoices_no_immutable BEFORE UPDATE OF invoice_no ON invoices
+  WHEN NEW.invoice_no IS NOT OLD.invoice_no
+  BEGIN SELECT RAISE(ABORT, 'Invoice number cannot be edited'); END;
+CREATE TRIGGER IF NOT EXISTS invoices_no_delete BEFORE DELETE ON invoices
+  BEGIN SELECT RAISE(ABORT, 'Invoices cannot be deleted; cancel them instead'); END;
+
+CREATE TABLE IF NOT EXISTS invoice_lines (
+  id INTEGER PRIMARY KEY,
+  invoice_id INTEGER NOT NULL REFERENCES invoices(id),
+  task_id INTEGER REFERENCES tasks(id),
+  description TEXT NOT NULL,
+  sac TEXT,
+  qty REAL NOT NULL DEFAULT 1,
+  rate REAL NOT NULL DEFAULT 0,
+  gst_rate REAL NOT NULL DEFAULT 18,
+  amount REAL NOT NULL DEFAULT 0,  -- taxable value = qty × rate
+  tax REAL NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_invoice_lines_inv ON invoice_lines(invoice_id);
+CREATE INDEX IF NOT EXISTS idx_invoice_lines_task ON invoice_lines(task_id);
+
+CREATE TABLE IF NOT EXISTS payments (
+  id INTEGER PRIMARY KEY,
+  receipt_no TEXT NOT NULL UNIQUE,
+  client_id INTEGER NOT NULL REFERENCES clients(id),
+  invoice_id INTEGER REFERENCES invoices(id),
+  amount REAL NOT NULL,
+  paid_on TEXT NOT NULL,
+  mode TEXT NOT NULL,
+  reference TEXT,
+  note TEXT,
+  voided INTEGER NOT NULL DEFAULT 0,
+  void_reason TEXT,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_payments_client ON payments(client_id);
+CREATE INDEX IF NOT EXISTS idx_payments_invoice ON payments(invoice_id);
+
+-- Client documents (KYC proofs, returns, acknowledgements). Files live on disk under DATA_DIR/documents.
+CREATE TABLE IF NOT EXISTS documents (
+  id INTEGER PRIMARY KEY,
+  client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  category TEXT NOT NULL DEFAULT 'Other',
+  director_id INTEGER NOT NULL DEFAULT 0,
+  kyc_doc_type TEXT,
+  task_id INTEGER REFERENCES tasks(id),
+  filename TEXT NOT NULL,
+  mime TEXT,
+  size INTEGER NOT NULL,
+  storage_key TEXT NOT NULL UNIQUE,
+  sha256 TEXT,
+  note TEXT,
+  uploaded_by INTEGER REFERENCES users(id),
+  uploaded_at TEXT NOT NULL DEFAULT (datetime('now')),
+  deleted_at TEXT,
+  deleted_by INTEGER REFERENCES users(id)
+);
+CREATE INDEX IF NOT EXISTS idx_documents_client ON documents(client_id, deleted_at);
+
+-- Notes, calls and meetings logged against a client, plus inbound client email.
+CREATE TABLE IF NOT EXISTS client_notes (
+  id INTEGER PRIMARY KEY,
+  client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL DEFAULT 'Note',   -- Note | Call | Meeting | Email in | WhatsApp in
+  subject TEXT,
+  body TEXT NOT NULL,
+  happened_at TEXT NOT NULL DEFAULT (datetime('now')),
+  pinned INTEGER NOT NULL DEFAULT 0,
+  ref TEXT UNIQUE,                     -- provider message id for inbound messages
+  user_id INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_client_notes_client ON client_notes(client_id, happened_at);
+`);
+db.exec(`
+-- Admin-defined extra fields on clients and leads
+CREATE TABLE IF NOT EXISTS custom_fields (
+  id INTEGER PRIMARY KEY,
+  entity TEXT NOT NULL,              -- client | lead
+  key TEXT NOT NULL,
+  label TEXT NOT NULL,
+  type TEXT NOT NULL DEFAULT 'text', -- text | number | date | select | checkbox
+  options TEXT NOT NULL DEFAULT '[]',
+  required INTEGER NOT NULL DEFAULT 0,
+  sort INTEGER NOT NULL DEFAULT 0,
+  active INTEGER NOT NULL DEFAULT 1,
+  UNIQUE (entity, key)
+);
+CREATE TABLE IF NOT EXISTS custom_values (
+  entity TEXT NOT NULL,
+  entity_id INTEGER NOT NULL,
+  field_id INTEGER NOT NULL REFERENCES custom_fields(id),
+  value TEXT,
+  PRIMARY KEY (entity, entity_id, field_id)
+);
+
+-- Recurring retainer billing
+CREATE TABLE IF NOT EXISTS billing_plans (
+  id INTEGER PRIMARY KEY,
+  client_id INTEGER NOT NULL REFERENCES clients(id),
+  description TEXT NOT NULL,
+  sac TEXT,
+  amount REAL NOT NULL,
+  gst_rate REAL NOT NULL DEFAULT 18,
+  frequency TEXT NOT NULL,           -- monthly | quarterly | half-yearly | yearly
+  next_date TEXT NOT NULL,
+  end_date TEXT,
+  auto_email INTEGER NOT NULL DEFAULT 0,
+  active INTEGER NOT NULL DEFAULT 1,
+  last_invoice_id INTEGER REFERENCES invoices(id),
+  last_error TEXT,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_billing_plans_due ON billing_plans(active, next_date);
+
+-- Saved reports (report builder), optionally emailed on a schedule
+CREATE TABLE IF NOT EXISTS saved_reports (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  config TEXT NOT NULL,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  shared INTEGER NOT NULL DEFAULT 0,
+  schedule TEXT,                     -- NULL | weekly | monthly
+  recipients TEXT,                   -- comma-separated emails
+  last_sent_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Client portal logins
+CREATE TABLE IF NOT EXISTS portal_users (
+  id INTEGER PRIMARY KEY,
+  client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  password_hash TEXT,
+  active INTEGER NOT NULL DEFAULT 1,
+  invite_token_hash TEXT,
+  invite_expires TEXT,
+  last_login_at TEXT,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS portal_sessions (
+  token_hash TEXT PRIMARY KEY,
+  portal_user_id INTEGER NOT NULL REFERENCES portal_users(id) ON DELETE CASCADE,
+  expires_at TEXT NOT NULL
+);
+`);
+addColumn('users', 'calendar_token', 'TEXT');
+addColumn('documents', 'portal_user_id', 'INTEGER');
+// Two-step sign-in (TOTP authenticator apps)
+addColumn('users', 'totp_secret_enc', 'TEXT');
+addColumn('users', 'totp_enabled', 'INTEGER NOT NULL DEFAULT 0');
+addColumn('users', 'totp_last_step', 'INTEGER');
+addColumn('users', 'totp_recovery', 'TEXT');
+
 // ---------- tiny helpers ----------
 type Params = Record<string, unknown> | unknown[];
 const norm = (v: unknown) => (v === undefined ? null : typeof v === 'boolean' ? (v ? 1 : 0) : v);

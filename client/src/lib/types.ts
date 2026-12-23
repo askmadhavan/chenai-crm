@@ -19,6 +19,8 @@ export interface SessionUser {
   role: 'admin' | 'user';
   permissions: PermissionKey[];
   must_change_password: number;
+  mfa_enabled?: boolean;
+  mfa_setup_required?: boolean;
 }
 
 export interface UserSummary {
@@ -37,6 +39,7 @@ export interface UserRecord extends UserSummary {
   last_login_at: string | null;
   must_change_password: number;
   created_at: string;
+  mfa_enabled?: boolean;
 }
 
 export interface TaskTypeItem {

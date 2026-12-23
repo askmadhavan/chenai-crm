@@ -137,6 +137,8 @@ const ROUTE_META: { match: RegExp; section: string; sub?: string }[] = [
   { match: /^\/registrations/, section: 'Workspace', sub: 'New incorporations from enquiry to post-registration logins.' },
   { match: /^\/clients\/\d+/, section: 'Clients' },
   { match: /^\/clients/, section: 'Workspace', sub: 'Client master: entity details, directors, group structure and portal logins.' },
+  { match: /^\/reports/, section: 'Workspace', sub: 'Build reports on revenue, collections, tasks and leads. Save them, share them or have them emailed.' },
+  { match: /^\/billing/, section: 'Workspace', sub: 'GST invoices, payments received, work ready to bill and outstanding by age.' },
   { match: /^\/gst/, section: 'Compliance', sub: 'Month-wise GST return status per client. Filing tasks update this grid automatically.' },
   { match: /^\/compliance/, section: 'Compliance', sub: 'Annual compliance tracker by financial year, replacing the Accounting sheet.' },
   { match: /^\/reminders/, section: 'Compliance', sub: 'WhatsApp and email reminders, templates and the delivery log.' },

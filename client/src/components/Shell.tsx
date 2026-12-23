@@ -15,7 +15,11 @@ import {
   LogOut,
   Menu,
   ReceiptText,
+  Receipt,
   Search,
+  ShieldCheck,
+  CalendarDays,
+  ChartColumn,
   ShieldAlert,
   SlidersHorizontal,
   UsersRound,
@@ -25,6 +29,8 @@ import { toast } from 'sonner';
 import { api, qs } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { BrandMark, Modal, StaffAvatar, StatusPill } from './ui';
+import { TwoStepModal } from './TwoStepModal';
+import { CalendarFeedModal } from './Extras';
 
 interface SearchResponse {
   clients?: { id: number; name: string; lead_code: string; entity_type: string; status: string }[];
@@ -38,7 +44,9 @@ interface NavCounts {
 }
 
 export function Shell() {
-  const { user, meta, isAdmin, logout, refreshAuth } = useAuth();
+  const { user, meta, isAdmin, logout, refreshAuth, can } = useAuth();
+  const [mfaOpen, setMfaOpen] = useState(false);
+  const [calOpen, setCalOpen] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(() => {
     try {
@@ -300,6 +308,28 @@ export function Shell() {
                   <KeyRound size={15} strokeWidth={1.5} />
                   <span>Change password</span>
                 </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setUserMenuOpen(false);
+                    setMfaOpen(true);
+                  }}
+                >
+                  <ShieldCheck size={15} strokeWidth={1.5} />
+                  <span>Two-step sign-in{user?.mfa_enabled ? ' (on)' : ''}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setUserMenuOpen(false);
+                    setCalOpen(true);
+                  }}
+                >
+                  <CalendarDays size={15} strokeWidth={1.5} />
+                  <span>Calendar sync</span>
+                </button>
                 <button type="button" role="menuitem" className="danger" onClick={() => logout()}>
                   <LogOut size={15} strokeWidth={1.5} />
                   <span>Sign out</span>
@@ -338,6 +368,16 @@ export function Shell() {
             <NavLink to="/clients" title={collapsed ? 'Clients' : undefined}>
               <Building2 size={16} strokeWidth={1.5} />
               <span>Clients</span>
+            </NavLink>
+            {can('billing') && (
+              <NavLink to="/billing" title={collapsed ? 'Billing' : undefined}>
+                <Receipt size={16} strokeWidth={1.5} />
+                <span>Billing</span>
+              </NavLink>
+            )}
+            <NavLink to="/reports" title={collapsed ? 'Reports' : undefined}>
+              <ChartColumn size={16} strokeWidth={1.5} />
+              <span>Reports</span>
             </NavLink>
           </div>
 
@@ -530,6 +570,12 @@ export function Shell() {
           </div>
         </div>
       </Modal>
+      <CalendarFeedModal open={calOpen} onClose={() => setCalOpen(false)} />
+      <TwoStepModal
+        open={mfaOpen || (!!user?.mfa_setup_required && !user?.must_change_password)}
+        forced={!!user?.mfa_setup_required}
+        onClose={() => setMfaOpen(false)}
+      />
     </div>
   );
 }

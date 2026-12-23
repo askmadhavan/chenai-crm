@@ -157,7 +157,7 @@ export const DEFAULT_USER_PERMISSIONS: PermissionKey[] = ['view_all', 'create', 
 export const MAX_ADMINS = 2;
 export const MAX_USERS = 20;
 
-export const REMINDER_TYPES = ['Pending documents', 'Payment due', 'Upcoming filing due date', 'Task follow-up', 'DSC expiry', 'General'] as const;
+export const REMINDER_TYPES = ['Pending documents', 'Payment due', 'Upcoming filing due date', 'Task follow-up', 'DSC expiry', 'Invoice', 'General'] as const;
 
 // Free-text → standard value mapping for migration of Compliance_Dash_board.xlsx (spec 7.4 "Fixed dropdowns").
 export const STATUS_SYNONYMS: Record<string, string> = {
@@ -197,3 +197,27 @@ export function kycEntityDocs(entityType: string | null | undefined, gstRegister
   return docs;
 }
 export const KYC_DIRECTOR_DOCS = ['PAN card', 'Aadhaar', 'Photograph', 'Address proof'];
+
+// ---------- billing ----------
+// GST state codes (place of supply). Intra-state supply → CGST + SGST; inter-state → IGST.
+export const GST_STATES: { code: string; name: string }[] = [
+  ['01', 'Jammu and Kashmir'], ['02', 'Himachal Pradesh'], ['03', 'Punjab'], ['04', 'Chandigarh'], ['05', 'Uttarakhand'],
+  ['06', 'Haryana'], ['07', 'Delhi'], ['08', 'Rajasthan'], ['09', 'Uttar Pradesh'], ['10', 'Bihar'], ['11', 'Sikkim'],
+  ['12', 'Arunachal Pradesh'], ['13', 'Nagaland'], ['14', 'Manipur'], ['15', 'Mizoram'], ['16', 'Tripura'], ['17', 'Meghalaya'],
+  ['18', 'Assam'], ['19', 'West Bengal'], ['20', 'Jharkhand'], ['21', 'Odisha'], ['22', 'Chhattisgarh'], ['23', 'Madhya Pradesh'],
+  ['24', 'Gujarat'], ['26', 'Dadra and Nagar Haveli and Daman and Diu'], ['27', 'Maharashtra'], ['29', 'Karnataka'], ['30', 'Goa'],
+  ['31', 'Lakshadweep'], ['32', 'Kerala'], ['33', 'Tamil Nadu'], ['34', 'Puducherry'], ['35', 'Andaman and Nicobar Islands'],
+  ['36', 'Telangana'], ['37', 'Andhra Pradesh'], ['38', 'Ladakh'], ['97', 'Other Territory'],
+].map(([code, name]) => ({ code, name }));
+export const stateName = (code?: string | null) => GST_STATES.find((s) => s.code === code)?.name ?? '';
+
+export const INVOICE_STATUSES = ['Issued', 'Partially paid', 'Paid', 'Cancelled'] as const;
+export const PAYMENT_MODES = ['UPI', 'Bank transfer (NEFT/RTGS/IMPS)', 'Cheque', 'Cash', 'Card', 'Other'] as const;
+export const GST_RATES = [0, 5, 12, 18, 28] as const;
+// SAC 9982: legal and accounting services. 998221 financial auditing, 998222 accounting & bookkeeping, 998231 corporate tax consulting.
+export const DEFAULT_SAC = '998222';
+
+// ---------- documents & notes ----------
+export const DOCUMENT_CATEGORIES = ['KYC', 'Incorporation', 'GST', 'Income tax', 'ROC filing', 'Financial statements', 'Agreements', 'Invoices & receipts', 'Other'] as const;
+export const DOCUMENT_MAX_BYTES = 20 * 1024 * 1024;
+export const NOTE_KINDS = ['Note', 'Call', 'Meeting'] as const;

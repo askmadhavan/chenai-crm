@@ -118,6 +118,8 @@ tasks.get('/:id', (req, res) => {
     history: all('SELECT h.*, u.name AS user_name FROM task_history h LEFT JOIN users u ON u.id = h.user_id WHERE task_id = ? ORDER BY h.id DESC', [id]),
     reminders: all('SELECT r.*, u.name AS user_name FROM reminders r LEFT JOIN users u ON u.id = r.user_id WHERE task_id = ? ORDER BY r.id DESC', [id]),
     followups: all('SELECT f.*, u.name AS user_name FROM followups f LEFT JOIN users u ON u.id = f.user_id WHERE task_id = ? ORDER BY f.id DESC', [id]),
+    invoice: get(`SELECT i.id, i.invoice_no, i.status, i.total, i.amount_paid FROM invoice_lines il JOIN invoices i ON i.id = il.invoice_id
+      WHERE il.task_id = ? AND i.status != 'Cancelled' LIMIT 1`, [id]) ?? null,
   });
 });
 
@@ -173,6 +175,9 @@ tasks.patch('/:id', (req, res) => {
   const billingTouched = Object.entries(billing).filter(([k, v]) => v !== undefined && String(v ?? '') !== String(before[k] ?? ''));
   if ('payment_status' in b && b.payment_status !== before.payment_status || billingTouched.length) {
     assertPerm(req, 'billing');
+    const onInvoice = get(`SELECT i.invoice_no FROM invoice_lines il JOIN invoices i ON i.id = il.invoice_id
+      WHERE il.task_id = ? AND i.status != 'Cancelled'`, [id]);
+    if (onInvoice) throw bad(`This task is billed on invoice ${onInvoice.invoice_no}. Record payments against the invoice in Billing.`);
     const finalStatus = changes.status ?? before.status;
     if (finalStatus !== 'Completed') throw bad('Payment status becomes available once the task is Completed');
     for (const [k, v] of billingTouched) changes[k] = v;

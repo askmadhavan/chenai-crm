@@ -1,7 +1,7 @@
 {$CRM_DOMAIN} {
 	encode gzip
 	request_body {
-		max_size 16MB
+		max_size 210MB  # up to 10 documents of 20 MB in one upload
 	}
 	reverse_proxy crm:4000
 }

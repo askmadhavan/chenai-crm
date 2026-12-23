@@ -1,4 +1,4 @@
-// Consistent online backup of the CRM database (safe while the server is running).
+// Consistent online backup of the CRM database and uploaded documents (safe while the server is running).
 // Usage: node scripts/backup.ts [destination-dir] [keep]   (defaults: $CRM_DATA_DIR/backups, keep 30)
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
@@ -27,6 +27,19 @@ if (ok !== 'ok') { console.error(`Backup failed integrity check: ${ok}`); proces
 const keyFile = path.join(dataDir, 'secret.key');
 if (fs.existsSync(keyFile) && !fs.existsSync(path.join(dest, 'secret.key'))) fs.copyFileSync(keyFile, path.join(dest, 'secret.key'));
 
+// Uploaded client documents: files are write-once with random names, so an incremental mirror is enough.
+const docsDir = path.join(dataDir, 'documents');
+let copied = 0;
+if (fs.existsSync(docsDir)) {
+  for (const rel of fs.readdirSync(docsDir, { recursive: true }) as string[]) {
+    const src = path.join(docsDir, rel), dst = path.join(dest, 'documents', rel);
+    if (fs.statSync(src).isDirectory() || fs.existsSync(dst)) continue;
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    fs.copyFileSync(src, dst);
+    copied++;
+  }
+}
+
 const old = fs.readdirSync(dest).filter((f) => /^crm-\d{8}-\d{4}\.db$/.test(f)).sort().reverse().slice(keep);
 for (const f of old) fs.rmSync(path.join(dest, f));
-console.log(`Backup written: ${out} (${(fs.statSync(out).size / 1024).toFixed(0)} KB); ${old.length} old backup(s) removed`);
+console.log(`Backup written: ${out} (${(fs.statSync(out).size / 1024).toFixed(0)} KB); ${copied} new document file(s) copied; ${old.length} old backup(s) removed`);

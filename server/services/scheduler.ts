@@ -6,6 +6,21 @@ import { all, get, run, getSetting } from '../db.ts';
 import { activeChannels, channelConfig, sendReminder, type EmailConfig } from './messaging.ts';
 import { captureInbound } from './leads.ts';
 import { today } from './periods.ts';
+import { getSetting as gs, setSetting } from '../db.ts';
+import { runRecurring } from './billing.ts';
+import { emailInvoice } from './invoice-mail.ts';
+import { sendScheduledReports } from '../routes/reports.ts';
+
+/** Once a day: raise retainer invoices that have fallen due (emailing those set to auto-email) and send scheduled reports. */
+export async function runDailyJobs(force = false) {
+  const day = today();
+  if (!force && gs('daily_jobs_last_run', '') === day) return null;
+  setSetting('daily_jobs_last_run', day);
+  const r = runRecurring(day);
+  for (const c of r.created) if (c.auto_email) await emailInvoice(c.invoice_id).catch((e) => console.error('[scheduler] retainer email', e.message));
+  const reports = await sendScheduledReports();
+  return { invoices: r.created.length, errors: r.errors.length, reports };
+}
 
 export interface AutoReminderSettings {
   enabled: boolean;
@@ -121,6 +136,8 @@ export function startScheduler() {
         const r = await runAutoReminders();
         console.log(`[scheduler] auto reminders sent: ${r.sent}`);
       }
+      const daily = await runDailyJobs();
+      if (daily && (daily.invoices || daily.errors || daily.reports)) console.log('[scheduler] daily jobs', daily);
       const polled = await pollEmailLeads();
       for (const p of polled) if (p.created || p.appended || p.error) console.log('[scheduler] email leads', p);
     } catch (e) { console.error('[scheduler]', e); }

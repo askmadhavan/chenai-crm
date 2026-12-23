@@ -28,9 +28,11 @@ await build({
   sourcemap: false,
   legalComments: 'none',
   // CommonJS dependencies (express, exceljs…) call require(); give the ESM bundle a real one.
-  banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
+  // __dirname lets pdfkit find its font metrics (copied next to the bundle below).
+  banner: { js: "import { createRequire as __cr } from 'node:module'; import { fileURLToPath as __fu } from 'node:url'; import { dirname as __dn } from 'node:path'; const require = __cr(import.meta.url); const __filename = __fu(import.meta.url); const __dirname = __dn(__filename);" },
   logLevel: 'warning',
 });
+fs.cpSync(path.join(root, 'node_modules', 'pdfkit', 'js', 'data'), path.join(fn, 'data'), { recursive: true });
 fs.writeFileSync(path.join(fn, '.vc-config.json'), JSON.stringify({
   runtime: 'nodejs24.x',
   handler: 'index.mjs',

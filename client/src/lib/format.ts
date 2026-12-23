@@ -72,6 +72,9 @@ export function statusTone(val?: string | null): Tone {
     v === 'nil filed' ||
     v === 'filed by last financials' ||
     v === 'converted' ||
+    v === 'paid' ||
+    v === 'received' ||
+    v === 'verified' ||
     v === 'sent'
   ) {
     return 'good';
@@ -88,6 +91,7 @@ export function statusTone(val?: string | null): Tone {
     v === 'left' ||
     v === 'client left' ||
     v === 'dropped' ||
+    v === 'overdue' ||
     v === 'failed'
   ) {
     return 'bad';
@@ -98,6 +102,8 @@ export function statusTone(val?: string | null): Tone {
     v === 'senior approval pending' ||
     v === 'invoice shared – payment pending' ||
     v === 'partial payment done' ||
+    v === 'issued' ||
+    v === 'partially paid' ||
     v === 'tax payment pending' ||
     v === 'dsc pending' ||
     v === 'partial' ||

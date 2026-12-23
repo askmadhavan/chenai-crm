@@ -1,11 +1,14 @@
 import type { Request, Response, NextFunction } from 'express';
-import { get, run } from './db.ts';
+import { get, getSetting, run } from './db.ts';
 import { sha256 } from './services/security.ts';
-import { DEMO, verifySessionToken } from './demo.ts';
+import { DEMO, DEMO_ACCOUNTS, verifySessionToken } from './demo.ts';
 import type { PermissionKey } from './constants.ts';
 
 export interface SessionUser {
   id: number; name: string; email: string; role: 'admin' | 'user'; permissions: PermissionKey[]; must_change_password: number;
+  mfa_enabled: boolean;
+  /** Firm requires two-step sign-in and this user has not set it up yet: only the setup endpoints are reachable. */
+  mfa_setup_required: boolean;
 }
 declare global {
   namespace Express { interface Request { user?: SessionUser } }
@@ -48,9 +51,20 @@ export function loadUser(req: Request, _res: Response, next: NextFunction) {
   next();
 }
 
+export const isDemoAccount = (email: string) => DEMO && DEMO_ACCOUNTS.some((a) => a.email === String(email).toLowerCase());
+
 export function toSessionUser(row: any): SessionUser {
+  const mfa = !!row.totp_enabled;
   return { id: row.id, name: row.name, email: row.email, role: row.role,
-    permissions: row.role === 'admin' ? ['*' as PermissionKey] : JSON.parse(row.permissions || '[]'), must_change_password: row.must_change_password };
+    permissions: row.role === 'admin' ? ['*' as PermissionKey] : JSON.parse(row.permissions || '[]'), must_change_password: row.must_change_password,
+    mfa_enabled: mfa, mfa_setup_required: !mfa && !isDemoAccount(row.email) && !!getSetting('require_mfa', false) };
+}
+
+/** While two-step setup is pending, only sign-in/out, the setup endpoints and meta are allowed. */
+export function enforceMfaSetup(req: Request, _res: Response, next: NextFunction) {
+  if (!req.user?.mfa_setup_required) return next();
+  if (/^\/api\/(auth\/|meta$|portal\/|calendar\/)/.test(req.originalUrl.split('?')[0])) return next();
+  next(new HttpError(403, 'Set up two-step sign-in to continue', { code: 'mfa_setup_required' }));
 }
 
 export function requireAuth(req: Request, _res: Response, next: NextFunction) {

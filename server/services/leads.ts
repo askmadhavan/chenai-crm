@@ -28,6 +28,16 @@ export function createLead(input: LeadInput, userId: number | null) {
 
 const digits = (s?: string | null) => (s || '').replace(/[^0-9]/g, '').slice(-10);
 
+const MOBILE10 = (col: string) => `substr(replace(replace(replace(${col},' ',''),'-',''),'+',''), -10)`;
+/** Client whose point of contact or director matches the sender's mobile / email. */
+export function findClientBySender(m10: string, email?: string | null): { id: number } | undefined {
+  if (m10) return get(`SELECT id FROM clients WHERE ${MOBILE10('poc_mobile')} = ? UNION ALL
+    SELECT client_id FROM directors WHERE ${MOBILE10('mobile')} = ? LIMIT 1`, [m10, m10]);
+  if (email) return get(`SELECT id FROM clients WHERE lower(poc_email) = ? UNION ALL SELECT client_id FROM directors WHERE lower(email) = ? LIMIT 1`,
+    [email.toLowerCase(), email.toLowerCase()]);
+  return undefined;
+}
+
 /** Inbound WhatsApp / email. Appends to an open lead from the same sender, otherwise creates a new lead. */
 export function captureInbound(msg: { channel: 'WhatsApp' | 'Email'; name?: string | null; mobile?: string | null; email?: string | null;
   subject?: string | null; body?: string | null; ref?: string | null }) {
@@ -41,12 +51,16 @@ export function captureInbound(msg: { channel: 'WhatsApp' | 'Email'; name?: stri
            AND created_at >= datetime('now','-30 days') ORDER BY id DESC LIMIT 1`, [m10])
     : msg.email ? get(`SELECT id FROM leads WHERE status IN ('New','Assigned') AND email = ? AND created_at >= datetime('now','-30 days') ORDER BY id DESC LIMIT 1`, [msg.email.toLowerCase()])
     : undefined;
+  const existingClient = findClientBySender(m10, msg.email);
+  if (existingClient) {
+    // Keep a copy on the client's timeline so the conversation is visible from the client record.
+    run(`INSERT OR IGNORE INTO client_notes (client_id, kind, subject, body, ref) VALUES (?,?,?,?,?)`,
+      [existingClient.id, msg.channel === 'Email' ? 'Email in' : 'WhatsApp in', msg.subject || null,
+        (msg.body || '').slice(0, 8000) || '(no text)', msg.ref ? `in:${msg.ref}` : null]);
+  }
   let leadId: number; let created = false;
   if (open) leadId = open.id;
   else {
-    const existingClient = m10
-      ? get(`SELECT id FROM clients WHERE substr(replace(replace(replace(poc_mobile,' ',''),'-',''),'+',''), -10) = ?`, [m10])
-      : msg.email ? get('SELECT id FROM clients WHERE lower(poc_email) = ?', [msg.email.toLowerCase()]) : undefined;
     const r = createLead({
       name: msg.name?.trim() || msg.email || msg.mobile || 'Unknown enquiry', mobile: msg.mobile, email: msg.email,
       service_required: (msg.subject || msg.body || '').slice(0, 140) || null, source: msg.channel, source_ref: msg.ref,

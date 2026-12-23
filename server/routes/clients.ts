@@ -7,6 +7,7 @@ import {
 } from '../http.ts';
 import { ENTITY_TYPES, GST_RETURN_TYPES, COMPLIANCE_ITEMS, KYC_DOC_STATUSES } from '../constants.ts';
 import { kycRecord, syncKycStatus } from '../services/kyc.ts';
+import { valuesForMany } from '../services/custom-fields.ts';
 import { audit, encrypt, decrypt, maskCredential } from '../services/security.ts';
 import { createLead } from '../services/leads.ts';
 import { clientStage, entityAge, fyOf, fyBounds, today, monthsOfFy } from '../services/periods.ts';
@@ -119,7 +120,8 @@ clients.get('/', (req, res) => {
       c.poc_name, c.poc_mobile, c.poc_email, c.referred_by, c.kyc_status, c.inc20a_filed, c.auditor_by_earendil, u.name AS assigned_to_name,
       (SELECT COUNT(*) FROM tasks t WHERE t.client_id = c.id AND t.status != 'Completed') AS open_tasks
     FROM clients c LEFT JOIN users u ON u.id = c.assigned_to WHERE ${where.join(' AND ')} ORDER BY c.name LIMIT ? OFFSET ?`, [...p, pg.limit, pg.offset]);
-  res.json({ rows: rows.map((r) => ({ ...r, entity_age: entityAge(r.incorporation_date) })), total, page: pg.page, limit: pg.limit, pages: Math.max(1, Math.ceil(total / pg.limit)) });
+  const custom = valuesForMany('client');
+  res.json({ rows: rows.map((r) => ({ ...r, entity_age: entityAge(r.incorporation_date), custom: custom.get(r.id) ?? {} })), total, page: pg.page, limit: pg.limit, pages: Math.max(1, Math.ceil(total / pg.limit)) });
 });
 
 clients.post('/', requirePerm('create'), (req, res) => {
@@ -143,15 +145,21 @@ clients.get('/:id', (req, res) => {
   const tasks = all(`SELECT t.*, a.name AS assignee_name, r.name AS reporting_to_name FROM tasks t
     LEFT JOIN users a ON a.id = t.assignee_id LEFT JOIN users r ON r.id = t.reporting_to_id
     WHERE t.client_id = ? ORDER BY t.created_at DESC, t.id DESC`, [id]);
+  const billedIds = new Set(all(`SELECT il.task_id FROM invoice_lines il JOIN invoices i ON i.id = il.invoice_id
+    WHERE i.client_id = ? AND i.status != 'Cancelled' AND il.task_id IS NOT NULL`, [id]).map((r) => r.task_id));
+  const openInv = get(`SELECT COUNT(*) AS n, COALESCE(SUM(total - amount_paid), 0) AS bal FROM invoices WHERE client_id = ? AND status IN ('Issued','Partially paid')`, [id]);
+  const legacyPending = tasks.filter((x) => x.payment_status === 'Invoice shared – payment pending' && !billedIds.has(x.id));
   const inFy = tasks.filter((x) => x.created_at.slice(0, 10) >= start && x.created_at.slice(0, 10) <= end);
   const tiles = {
     open: inFy.filter((x) => x.status !== 'Completed').length,
     overdue: inFy.filter((x) => x.status !== 'Completed' && x.due_date && x.due_date < t).length,
     completed: inFy.filter((x) => x.status === 'Completed').length,
-    outstanding_count: tasks.filter((x) => x.payment_status && x.payment_status !== 'Payment done').length,
-    outstanding_amount: tasks.filter((x) => x.payment_status && x.payment_status !== 'Payment done').reduce((s, x) => s + (x.invoice_amount || x.fee_amount || 0), 0),
+    // Open GST invoices, plus older tasks invoiced by hand (invoice no. on the task, not on an invoice record).
+    outstanding_count: openInv.n + legacyPending.length,
+    outstanding_amount: Math.round((openInv.bal + legacyPending.reduce((s, x) => s + (x.invoice_amount || x.fee_amount || 0), 0)) * 100) / 100,
+    unbilled_count: tasks.filter((x) => x.status === 'Completed' && (x.payment_status ?? 'Invoice not shared') === 'Invoice not shared' && !billedIds.has(x.id) && !x.invoice_no).length,
     advance_received: tasks.filter((x) => x.advance_paid).reduce((s, x) => s + (x.advance_amount || 0), 0),
-    outstanding_unpriced: tasks.filter((x) => x.payment_status && x.payment_status !== 'Payment done' && !(x.invoice_amount || x.fee_amount)).length,
+    outstanding_unpriced: legacyPending.filter((x) => !(x.invoice_amount || x.fee_amount)).length,
     // Earliest open due date; an overdue filing is still the next thing due, so it is not skipped.
     next_due: tasks.filter((x) => x.status !== 'Completed' && x.due_date).map((x) => ({ date: x.due_date, what: x.nature_of_work, overdue: x.due_date < t }))
       .sort((a, b) => a.date.localeCompare(b.date))[0] ?? null,

@@ -80,14 +80,15 @@ async function sendWhatsApp(ch: Channel, to: string, body: string, waTemplate?: 
   return { simulated: false };
 }
 
-async function sendEmail(ch: Channel, to: string, subject: string, body: string) {
+export interface MailAttachment { filename: string; content: Buffer; contentType?: string }
+async function sendEmail(ch: Channel, to: string, subject: string, body: string, html?: string | null, attachments?: MailAttachment[]) {
   const cfg = channelConfig<EmailConfig>(ch);
   if (!cfg.smtp_host || !cfg.smtp_user) return { simulated: true };
   const t = nodemailer.createTransport({
     host: cfg.smtp_host, port: Number(cfg.smtp_port || 587), secure: !!cfg.smtp_secure,
     auth: { user: cfg.smtp_user, pass: cfg.smtp_pass },
   });
-  await t.sendMail({ from: cfg.from_name ? `"${cfg.from_name}" <${ch.address}>` : ch.address, to, subject, text: body });
+  await t.sendMail({ from: cfg.from_name ? `"${cfg.from_name}" <${ch.address}>` : ch.address, to, subject, text: body, ...(html ? { html } : {}), ...(attachments?.length ? { attachments } : {}) });
   return { simulated: false };
 }
 
@@ -101,6 +102,8 @@ export interface SendInput {
   clientId?: number | null; taskId?: number | null; leadId?: number | null;
   to?: string | null; subject?: string | null; body?: string | null; reminderType?: string | null;
   trigger?: 'manual' | 'auto'; ruleKey?: string | null; userId?: number | null; extraVars?: Record<string, unknown>;
+  html?: string | null; // email only: sent as the HTML part alongside the plain-text body
+  attachments?: MailAttachment[]; // email only
 }
 
 export async function sendReminder(input: SendInput) {
@@ -118,7 +121,7 @@ export async function sendReminder(input: SendInput) {
   let status = 'simulated'; let error: string | null = null;
   if (ch && !simulateAll) {
     try {
-      const r = input.channel === 'whatsapp' ? await sendWhatsApp(ch, to, body, tpl?.wa_template_name) : await sendEmail(ch, to, subject!, body);
+      const r = input.channel === 'whatsapp' ? await sendWhatsApp(ch, to, body, tpl?.wa_template_name) : await sendEmail(ch, to, subject!, body, input.html, input.attachments);
       status = r.simulated ? 'simulated' : 'sent';
     } catch (e: any) { status = 'failed'; error = e.message; }
   }

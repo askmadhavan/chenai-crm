@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bell, Building2, Download, Plus, UserPlus } from 'lucide-react';
 import { toast } from 'sonner';
+import { CustomFieldsCard } from '../components/Extras';
 import { api, downloadExcel, qs } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { fmtDate, fmtDateTime } from '../lib/format';
@@ -631,6 +632,7 @@ function LeadDrawer({
               <span>Entity linked ({detail.entities.length})</span>
             </span>
           </div>
+          <CustomFieldsCard entity="lead" id={l.id} compact />
 
           {l.status !== 'Dropped' && can('create') && detail.tasks.length === 0 && (
             <div className="quick-bar">
