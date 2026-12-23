@@ -273,7 +273,7 @@ function GstColumns({ months }: { months: Insights['gst']['months'] }) {
   const t = useTip();
   // the plot fills its card, so a taller neighbour in the row never leaves a blank band under the chart
   const [ref, w, boxH] = useWidth<HTMLDivElement>();
-  const h = Math.max(236, boxH), padL = 28, padB = 24, padT = 24;
+  const h = Math.max(200, boxH), padL = 26, padB = 22, padT = 22;
   const max = Math.max(1, ...months.map((m) => m.filed + m.tax_pending + m.not_filed));
   const step = niceStep(max);
   const top = Math.ceil((max + 0.0001) / step) * step;
@@ -370,6 +370,7 @@ export function DashboardPage() {
       <div className="page ix">
         {isAdmin && !meta?.demo && <SetupBanner />}
         <PageHead
+          crumbs={[]}
           title="Overview"
           sub={d ? finding(d) : undefined}
           actions={
@@ -436,6 +437,28 @@ const ACTION_LABEL: Record<string, string> = {
   leads: 'New leads to assign', invoice: 'Finished work to invoice', kyc: 'Clients with KYC incomplete',
 };
 
+/** Thin segmented meter: the parts of one whole, 2px seams, no labels (the KPI note carries the words). */
+function Meter({ parts, label }: { parts: { label: string; value: number; color: string }[]; label: string }) {
+  const t = useTip();
+  const total = parts.reduce((a, p) => a + p.value, 0);
+  return (
+    <div className="ix-meter" {...tipProps(t, { title: label, rows: parts.map((p) => ({ label: p.label, value: `${num(p.value)} · ${pct(p.value, total)}%`, color: p.color })) })}>
+      {total > 0 && parts.filter((p) => p.value > 0).map((p) => <span key={p.label} style={{ flexGrow: p.value, background: p.color }} />)}
+    </div>
+  );
+}
+
+function Kpi({ to, label, value, note, children }: { to: string; label: string; value: string; note: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <Link to={to} className="ix-kpi">
+      <span className="ix-kpi-label">{label}</span>
+      <span className="ix-kpi-value tnum">{value}</span>
+      {children}
+      <span className="ix-kpi-note">{note}</span>
+    </Link>
+  );
+}
+
 function Screen({ d, queue, newLeads, onTask }: {
   d: Insights;
   queue: { team: boolean; rows: (Personal['mine'][number] & { assignee_name?: string | null })[]; total: number; loading: boolean; today?: string };
@@ -450,64 +473,101 @@ function Screen({ d, queue, newLeads, onTask }: {
   const fees = money.not_invoiced + money.pending + money.paid;
   const rec = money.receivables && money.receivables.total > 0 ? money.receivables : null;
   const worked = d.leads.assigned + d.leads.converted;
+  const kycDone = d.clients.active - d.clients.kyc_pending;
 
   return (
     <div className="ix-stack">
-      {/* KPI strip: one card, divided */}
+      {/* ---- headline figures, each with the meter of its parts ---- */}
       <section className="ix-kpis" aria-label="Key figures">
-        <Link to="/clients" className="ix-kpi">
-          <span className="ix-kpi-label">Active clients</span>
-          <span className="ix-kpi-value tnum">{num(d.clients.active)}</span>
-          <span className="ix-kpi-note">{d.clients.gst} on GST · {d.clients.kyc_pending} KYC pending</span>
-        </Link>
-        <Link to="/tasks?open=1" className="ix-kpi">
-          <span className="ix-kpi-label">Open tasks</span>
-          <span className="ix-kpi-value tnum">{num(d.tasks.open)}</span>
-          <span className="ix-kpi-note">{d.tasks.overdue ? <span className="ix-risk-ink">{d.tasks.overdue} overdue</span> : 'None overdue'} · {d.tasks.due_week} due this week</span>
-        </Link>
-        <Link to="/tasks?payment_status=Invoice+shared+%E2%80%93+payment+pending" className="ix-kpi">
-          <span className="ix-kpi-label">Awaiting payment</span>
-          <span className="ix-kpi-value tnum">{inr(money.pending)}</span>
-          <span className="ix-kpi-note">{money.pending_n} invoices · {pct(money.paid, fees)}% of fees collected</span>
-        </Link>
-        <Link to="/gst" className="ix-kpi">
-          <span className="ix-kpi-label">GST filed{g ? `, ${fmtMonth(g.month)}` : ''}</span>
-          <span className="ix-kpi-value tnum">{g ? `${pct(g.filed, gTotal)}%` : '—'}</span>
-          <span className="ix-kpi-note">{g ? `${g.filed} of ${gTotal} returns` : 'Nothing due yet'}</span>
-        </Link>
-        <Link to="/compliance" className="ix-kpi">
-          <span className="ix-kpi-label">Annual compliance</span>
-          <span className="ix-kpi-value tnum">{pct(comp.completed, comp.total)}%</span>
-          <span className="ix-kpi-note">{comp.completed} of {comp.total} clients · FY {comp.fy}</span>
-        </Link>
+        <Kpi to="/clients" label="Active clients" value={num(d.clients.active)} note={<>KYC complete for {pct(kycDone, d.clients.active)}% · {d.clients.gst} on GST</>}>
+          <Meter label="KYC status" parts={[{ label: 'KYC complete', value: kycDone, color: V.ink }, { label: 'KYC pending', value: d.clients.kyc_pending, color: V.none }]} />
+        </Kpi>
+        <Kpi to="/tasks?open=1" label="Open tasks" value={num(d.tasks.open)}
+          note={<>{d.tasks.overdue ? <span className="ix-risk-ink">{d.tasks.overdue} overdue</span> : 'None overdue'} · {d.tasks.due_week} due this week</>}>
+          <Meter label="Open tasks" parts={[{ label: 'Overdue', value: d.tasks.overdue, color: V.risk }, { label: 'On track', value: d.tasks.open - d.tasks.overdue, color: V.ink }]} />
+        </Kpi>
+        <Kpi to="/tasks?payment_status=Invoice+shared+%E2%80%93+payment+pending" label="Awaiting payment" value={inr(money.pending)}
+          note={<>{money.pending_n} invoices · {pct(money.paid, fees)}% of fees collected</>}>
+          <Meter label="Fees on finished work" parts={[{ label: 'Paid', value: money.paid, color: V.ink }, { label: 'Awaiting payment', value: money.pending, color: V.t2 }, { label: 'Not invoiced', value: money.not_invoiced, color: V.none }]} />
+        </Kpi>
+        <Kpi to="/gst" label={g ? `GST filed, ${fmtMonth(g.month)}` : 'GST filed'} value={g ? `${pct(g.filed, gTotal)}%` : '—'}
+          note={g ? <>{g.filed} of {gTotal} returns · <span className="ix-risk-ink">{g.not_filed} not filed</span></> : 'Nothing due yet'}>
+          <Meter label="GST returns" parts={g ? [{ label: 'Filed', value: g.filed, color: V.ink }, { label: 'Tax pending', value: g.tax_pending, color: V.t2 }, { label: 'Not filed', value: g.not_filed, color: V.risk }] : []} />
+        </Kpi>
+        <Kpi to="/compliance" label="Annual compliance" value={`${pct(comp.completed, comp.total)}%`}
+          note={<>{comp.completed} of {comp.total} clients · FY {comp.fy}</>}>
+          <Meter label="Annual compliance" parts={[{ label: 'Completed', value: comp.completed, color: V.ink }, { label: 'Ready to file', value: comp.ready, color: V.t1 }, { label: 'ITR only', value: comp.itr_only, color: V.t2 }, { label: 'Pending', value: comp.pending, color: V.none }]} />
+        </Kpi>
       </section>
 
       <div className="ix-grid">
-        {/* the signed-in user's own queue: the most frequent job, one click away */}
-        <Card title={queue.team ? 'Overdue across the team' : 'My open tasks'} desc={queue.team ? 'Oldest due date first' : `${queue.total} assigned to you · earliest due first`}
-          to={queue.team ? '/tasks?overdue=1' : '/my-tasks'} className="ix-c7">
+        {/* ---- row 1: act now · filing trend · money ---- */}
+        <Card title="Needs action" desc="Across the firm, most urgent first" className="ix-c4">
+          {d.attention.length ? (
+            <ul className="ix-actions">
+              {d.attention.map((a) => (
+                <li key={a.key}>
+                  <Link to={a.to} className="ix-action" title={a.amount ? inr(a.amount) : undefined}>
+                    <span className={`ix-action-mark ${a.tone}`} aria-hidden="true" />
+                    <span className="ix-action-label">
+                      {ACTION_LABEL[a.key] ?? a.label}{a.key === 'gst' && a.month ? `, ${fmtMonth(a.month)}` : ''}
+                    </span>
+                    <span className={`ix-action-count tnum${a.tone === 'bad' ? ' ix-risk-ink' : ''}`}>{num(a.count)}</span>
+                    <ChevronRight size={14} strokeWidth={1.5} className="ix-action-go" aria-hidden="true" />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="ix-empty">Nothing needs action today.</p>}
+        </Card>
+
+        <Card title="GST returns by month" desc={`FY ${d.gst.fy} · hover a month for counts`} to="/gst" link="Grid" className="ix-c4">
+          <Dots items={[{ label: 'Filed', color: V.ink }, { label: 'Tax pending', color: V.t2 }, { label: 'Not filed', color: V.risk }]} />
+          {gm.length ? <GstColumns months={gm} /> : <p className="ix-empty">No GST returns are due yet this year.</p>}
+        </Card>
+
+        <Card title="Fees on finished work" desc="From invoice to cash" to={d.billing ? '/billing' : undefined} link="Billing" className="ix-c4">
+          <Ring size={108} title="Fees on finished work" center={inrShort(fees)} centerSub="total" fmt={inrShort} parts={[
+            { label: 'Paid', value: money.paid, color: V.ink },
+            { label: 'Awaiting', value: money.pending, color: V.t2 },
+            { label: 'Not invoiced', value: money.not_invoiced, color: V.none },
+          ]} />
+          {rec ? (
+            <div className="ix-sub">
+              <h3>Invoices outstanding by age <span className="tnum ix-faint">{inrShort(rec.total)}</span></h3>
+              <BarList fmt={inrShort} rows={rec.buckets.map((b) => ({ key: b.label, label: b.label, value: b.value, tip: `Outstanding ${b.label}` }))} />
+            </div>
+          ) : (
+            <div className="ix-sub">
+              <h3>Next to collect</h3>
+              <BarList fmt={inrShort} rows={[
+                { key: 'pending', label: `${money.pending_n} invoices shared`, value: money.pending, tip: 'Awaiting payment' },
+                { key: 'notinv', label: `${money.not_invoiced_n} tasks to invoice`, value: money.not_invoiced, tip: 'Not invoiced yet' },
+              ]} />
+            </div>
+          )}
+        </Card>
+
+        {/* ---- row 2: my queue · pipeline ---- */}
+        <Card title={queue.team ? 'Overdue across the team' : 'My open tasks'} desc={queue.team ? 'Oldest due date first' : `${queue.total} assigned to you, earliest due first`}
+          to={queue.team ? '/tasks?overdue=1' : '/my-tasks'} className="ix-c8">
           {queue.loading ? <div className="ix-skel" style={{ height: 240 }} /> : !queue.rows.length ? (
             <p className="ix-empty">{queue.team ? 'Nothing is overdue across the team.' : 'No open tasks assigned to you.'}</p>
           ) : (
             <table className="ix-table">
               <thead>
-                <tr><th>Task</th><th>Client</th><th className="num">Due</th><th>Status</th></tr>
+                <tr><th>Task</th><th>Client</th><th>{queue.team ? 'Assignee' : 'Ref'}</th><th className="num">Due</th><th>Status</th></tr>
               </thead>
               <tbody>
                 {queue.rows.slice(0, 6).map((t) => {
                   const over = isOverdue(t.due_date, t.status, queue.today);
                   return (
                     <tr key={t.id} tabIndex={0} onClick={() => onTask(t.id)} onKeyDown={(e) => { if (e.key === 'Enter') onTask(t.id); }}>
-                      <td>
-                        <div className="ix-cell-main" title={t.nature_of_work}>{t.nature_of_work}</div>
-                        <div className="ix-cell-sub">{queue.team && t.assignee_name ? t.assignee_name : t.reference_no}</div>
-                      </td>
-                      <td>
-                        <div className="ix-cell-main" title={t.client_name}>{t.client_name}</div>
-                        <div className="ix-cell-sub">{t.lead_code}</div>
-                      </td>
+                      <td><span className="ix-cell-main" title={t.nature_of_work}>{t.nature_of_work}</span></td>
+                      <td><span className="ix-cell-main" title={`${t.client_name} · ${t.lead_code}`}>{t.client_name}</span></td>
+                      <td><span className="ix-cell-main ix-muted">{queue.team && t.assignee_name ? t.assignee_name : t.reference_no}</span></td>
                       <td className={`num${over ? ' ix-risk-ink' : ''}`}>{fmtDate(t.due_date)}</td>
-                      <td><StatusPill value={t.status} /></td>
+                      <td title={t.status}><StatusPill value={t.status} /></td>
                     </tr>
                   );
                 })}
@@ -516,42 +576,27 @@ function Screen({ d, queue, newLeads, onTask }: {
           )}
         </Card>
 
-        {/* what to act on across the firm, most urgent first */}
-        <Card title="Needs action" desc="Across the firm · most urgent first" className="ix-c5">
-          {d.attention.length ? (
-            <ul className="ix-actions">
-              {d.attention.map((a) => (
-                <li key={a.key}>
-                  <Link to={a.to} className="ix-action">
-                    <span className={`ix-action-mark ${a.tone}`} aria-hidden="true" />
-                    <span className="ix-action-label">
-                      {ACTION_LABEL[a.key] ?? a.label}{a.key === 'gst' && a.month ? `, ${fmtMonth(a.month)}` : ''}
-                    </span>
-                    {a.amount ? <span className="ix-action-amt num">{inrShort(a.amount)}</span> : <span />}
-                    <span className={`ix-action-count num${a.tone === 'bad' ? ' ix-risk-ink' : ''}`}>{num(a.count)}</span>
-                    <ChevronRight size={14} strokeWidth={1.5} className="ix-action-go" aria-hidden="true" />
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          ) : <p className="ix-empty">Nothing needs action. Every task is on time and every invoice is paid.</p>}
-        </Card>
-
-        <Card title="GST returns by month" desc={`FY ${d.gst.fy}, active GST clients`} to="/gst" link="Open grid" className="ix-c8"
-          right={<Dots items={[{ label: 'Filed', color: V.ink }, { label: 'Tax pending', color: V.t2 }, { label: 'Not filed', color: V.risk }]} />}>
-          {gm.length ? <GstColumns months={gm} /> : <p className="ix-empty">No GST returns are due yet this year.</p>}
-        </Card>
-
-        <Card title="Leads and clients" desc={`${pct(d.leads.converted, d.leads.total)}% of leads became clients`} to="/leads" link="Leads" className="ix-c4">
+        <Card title="Lead pipeline" desc={`${pct(d.leads.converted, d.leads.total)}% of leads became clients`} to="/leads" link="Leads" className="ix-c4">
           <BarList max={d.leads.total}
             rows={[
               { key: 'captured', label: 'Captured', value: d.leads.total, tip: 'Leads captured' },
               { key: 'worked', label: 'Worked on', value: worked, sub: `${pct(worked, d.leads.total)}%`, tip: 'Assigned or converted' },
               { key: 'converted', label: 'Converted', value: d.leads.converted, sub: `${pct(d.leads.converted, d.leads.total)}%`, tip: 'Converted to clients' },
             ]} />
-          {newLeads.length > 0 && (
+          {d.leads.sources.length > 0 && (
             <div className="ix-sub">
-              <h3>Waiting to be assigned <Link className="ix-link ix-link-sm" to="/leads?status=New">{d.leads.new} new</Link></h3>
+              <h3>Where leads come from</h3>
+              <Meter label="Lead sources" parts={d.leads.sources.slice(0, 3).map((x, i) => ({ label: x.label, value: x.value, color: [V.ink, V.t1, V.t2][i] }))} />
+              <ul className="ix-dots ix-dots-vals">
+                {d.leads.sources.slice(0, 3).map((x, i) => (
+                  <li key={x.label}><span className="ix-dot" style={{ background: [V.ink, V.t1, V.t2][i] }} />{x.label}<b className="tnum">{x.value}</b></li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <div className="ix-sub">
+            <h3>Waiting to be assigned <Link className="ix-link ix-link-sm" to="/leads?status=New">{d.leads.new} new</Link></h3>
+            {newLeads.length ? (
               <ul className="ix-actions">
                 {newLeads.slice(0, 3).map((l) => (
                   <li key={l.id}>
@@ -568,62 +613,47 @@ function Screen({ d, queue, newLeads, onTask }: {
                   </li>
                 ))}
               </ul>
-            </div>
-          )}
-          <div className="ix-sub">
-            <h3>Active clients by entity</h3>
-            <BarList to={() => '/clients'} rows={d.clients.mix.slice(0, 4).map((m) => ({ key: m.label, label: m.label, value: m.value, tip: m.label }))} />
+            ) : <p className="ix-note">No leads waiting.</p>}
           </div>
         </Card>
-        <Card title="Open work" desc={`${d.tasks.open} open · ${d.tasks.overdue} overdue (red) · ${d.tasks.done30} completed in 30 days`} to="/tasks?open=1" className="ix-c8">
+
+        {/* ---- row 3: where work is stuck · compliance ---- */}
+        <Card title="Open work" desc={`${d.tasks.open} open · overdue part in red · ${d.tasks.done30} completed in 30 days`} to="/tasks?open=1" className="ix-c8">
           <div className="ix-split">
-            <div className="ix-sub ix-sub-side">
-              <h3>By status</h3>
+            <div>
+              <h3 className="ix-h3">By status</h3>
               {d.tasks.by_status.length ? (
                 <BarList to={(k) => `/tasks?status=${encodeURIComponent(k)}`}
                   rows={d.tasks.by_status.map((s) => ({ key: s.label, label: s.label, value: s.value, risk: s.overdue, tip: s.label }))} />
-              ) : <p className="ix-empty">No open tasks.</p>}
+              ) : <p className="ix-note">No open tasks.</p>}
+              <h3 className="ix-h3 ix-h3-gap">Clients by entity</h3>
+              <BarList to={() => '/clients'} rows={d.clients.mix.slice(0, 3).map((m) => ({ key: m.label, label: m.label, value: m.value, tip: m.label }))} />
             </div>
-            <div className="ix-sub ix-sub-side">
-              <h3>By person</h3>
+            <div>
+              <h3 className="ix-h3">By person</h3>
               {d.tasks.workload.length ? (
                 <BarList to={(k) => `/tasks?assignee=${k}&open=1`}
                   rows={d.tasks.workload.map((w) => ({ key: String(w.id), label: w.name, value: w.open, risk: w.overdue, tip: w.name }))} />
-              ) : <p className="ix-empty">Shown to users who can see all work.</p>}
+              ) : <p className="ix-note">Shown to users who can see all work.</p>}
             </div>
           </div>
         </Card>
 
-        <Card title="Fees on finished work" desc="From invoice to cash" to={d.billing ? '/billing' : undefined} link="Billing" className="ix-c4">
-          <Ring vertical={!rec} size={rec ? 104 : 132} title="Fees on finished work" center={inrShort(fees)} centerSub="total fees" fmt={inrShort} parts={[
-            { label: 'Paid', value: money.paid, color: V.ink },
-            { label: 'Awaiting payment', value: money.pending, color: V.t2 },
-            { label: 'Not invoiced', value: money.not_invoiced, color: V.none },
+        <Card title="Annual compliance" desc={`FY ${comp.fy} · ${comp.total} clients`} to="/compliance" link="Tracker" className="ix-c4">
+          <Ring size={108} title={`Annual compliance FY ${comp.fy}`} center={`${pct(comp.completed, comp.total)}%`} centerSub="done" parts={[
+            { label: 'Completed', value: comp.completed, color: V.ink },
+            { label: 'Ready to file', value: comp.ready, color: V.t1 },
+            { label: 'ITR only', value: comp.itr_only, color: V.t2 },
+            { label: 'Pending', value: comp.pending, color: V.none },
           ]} />
-          {rec && (
+          {comp.items.length > 0 && (
             <div className="ix-sub">
-              <h3>Invoices outstanding by age <span className="num ix-faint">{inrShort(rec.total)}</span></h3>
-              <BarList fmt={inrShort} rows={rec.buckets.map((b) => ({ key: b.label, label: b.label, value: b.value, tip: `Outstanding ${b.label}` }))} />
+              <h3>Largest backlogs <span className="ix-faint">clients open</span></h3>
+              <BarList max={Math.max(1, ...comp.items.map((i) => i.applicable))}
+                rows={comp.items.slice(0, 4).map((i) => ({ key: i.key, label: i.label, value: i.open, tip: `${i.label}: ${i.open} of ${i.applicable} open` }))} />
             </div>
           )}
         </Card>
-
-        <Card title="Annual compliance" desc={`FY ${comp.fy} · ${comp.total} clients`} to="/compliance" link="Open tracker" className="ix-c12">
-          <div className="ix-split">
-            <Ring title={`Annual compliance FY ${comp.fy}`} center={`${pct(comp.completed, comp.total)}%`} centerSub="complete" parts={[
-              { label: 'Completed', value: comp.completed, color: V.ink },
-              { label: 'Ready to file', value: comp.ready, color: V.t1 },
-              { label: 'ITR only pending', value: comp.itr_only, color: V.t2 },
-              { label: 'Pending', value: comp.pending, color: V.none },
-            ]} />
-            <div className="ix-sub ix-sub-side">
-              <h3>Largest filing backlogs <span className="ix-faint">clients still open</span></h3>
-              <BarList max={Math.max(1, ...comp.items.map((i) => i.applicable))}
-                rows={comp.items.map((i) => ({ key: i.key, label: i.label, value: i.open, tip: `${i.label}: ${i.open} of ${i.applicable} open` }))} />
-            </div>
-          </div>
-        </Card>
-
       </div>
     </div>
   );
