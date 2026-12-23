@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Download, Plus } from 'lucide-react';
 import { toast } from 'sonner';
+import { BulkClientsBar } from '../components/Platform';
 import { api, downloadExcel, qs } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { fmtDate } from '../lib/format';
@@ -12,6 +13,7 @@ import { AutoMark, EmptyState, ErrorBox, LoadingTable, Modal, PageHead, Paginati
 export function ClientsPage() {
   const { meta, can } = useAuth();
   const nav = useNavigate();
+  const [selected, setSelected] = useState<Set<number>>(new Set());
   const [sp, setSp] = useSearchParams();
 
   const [qText, setQText] = useState('');
@@ -161,10 +163,17 @@ export function ClientsPage() {
           />
         ) : (
           <>
+            {selected.size > 0 && <BulkClientsBar ids={[...selected]} onDone={() => setSelected(new Set())} />}
             <div className="table-wrap">
               <table className="t">
                 <thead>
                   <tr>
+                    {can('edit') && (
+                      <th style={{ width: 36 }}>
+                        <input type="checkbox" aria-label="Select all on this page" checked={rows.length > 0 && rows.every((r) => selected.has(r.id))}
+                          onChange={(e) => setSelected(e.target.checked ? new Set([...selected, ...rows.map((r) => r.id)]) : new Set([...selected].filter((id) => !rows.some((r) => r.id === id))))} />
+                      </th>
+                    )}
                     <th className="sticky-col">Client &amp; lead code</th>
                     <th>PAN / CIN</th>
                     <th>GSTIN</th>
@@ -178,6 +187,12 @@ export function ClientsPage() {
                 <tbody>
                   {rows.map((c) => (
                     <tr key={c.id} className="clickable" onClick={() => nav(`/clients/${c.id}`)}>
+                      {can('edit') && (
+                        <td onClick={(e) => e.stopPropagation()}>
+                          <input type="checkbox" aria-label={`Select ${c.name}`} checked={selected.has(c.id)}
+                            onChange={() => setSelected((s) => { const n = new Set(s); if (n.has(c.id)) n.delete(c.id); else n.add(c.id); return n; })} />
+                        </td>
+                      )}
                       <td className="sticky-col">
                         <div className="cell-title" title={c.name}>
                           <Link className="link" to={`/clients/${c.id}`} onClick={(e) => e.stopPropagation()}>

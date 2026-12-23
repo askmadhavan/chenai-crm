@@ -1,4 +1,5 @@
 // Sections 5.2, 5.4, 5.5 and 7.2 – tasks, status, ownership/reassignment, payment status.
+import { emit, notify } from '../services/events.ts';
 import { Router } from 'express';
 import { all, get, insert, run, update, tx } from '../db.ts';
 import {
@@ -30,6 +31,10 @@ function resolveType(b: any) {
   throw bad('Select the nature of work');
 }
 
+export const taskPayload = (t: any) => ({ id: t.id, reference_no: t.reference_no, nature_of_work: t.nature_of_work, status: t.status,
+  client_id: t.client_id, lead_id: t.lead_id, client_name: t.client_name, lead_code: t.lead_code, assignee_id: t.assignee_id,
+  assignee_name: t.assignee_name, due_date: t.due_date, completed_at: t.completed_at, fee_amount: t.fee_amount, period_fy: t.period_fy, period_month: t.period_month });
+
 export function createTask(b: any, user: SessionUser) {
   if (!b.client_id && !b.lead_id) throw bad('Select a client or lead');
   if (!int(b.assignee_id)) throw bad('Select an assignee');
@@ -54,7 +59,10 @@ export function createTask(b: any, user: SessionUser) {
     const task = get<TaskRow>('SELECT * FROM tasks WHERE id = ?', [id])!;
     ensureRegistration(task);
     if (status === 'Completed') onTaskCompleted(task, user.id);
-    return get(`${TASK_SELECT} WHERE t.id = ?`, [id]);
+    const out = get(`${TASK_SELECT} WHERE t.id = ?`, [id]);
+    notify([task.assignee_id as number], { kind: 'task', title: `New task: ${out.nature_of_work}`, body: `${out.reference_no} · ${out.client_name ?? ''}${out.due_date ? ` · due ${out.due_date}` : ''}`, link: `/my-tasks?open=${id}` }, user.id);
+    emit('task.created', taskPayload(out));
+    return out;
   });
 }
 
@@ -202,7 +210,18 @@ tasks.patch('/:id', (req, res) => {
     else if (after.status === 'Completed' && EFFECT_FIELDS.some((f) => f in changes)) reapplyTaskEffects(after, u.id);
     if ('client_id' in changes || 'lead_id' in changes) ensureRegistration(after);
   });
-  res.json({ task: get(`${TASK_SELECT} WHERE t.id = ?`, [id]) });
+  const out = get(`${TASK_SELECT} WHERE t.id = ?`, [id]);
+  if (changes.assignee_id) {
+    notify([changes.assignee_id as number], { kind: 'task', title: `Task assigned to you: ${out.nature_of_work}`, body: `${out.reference_no} · ${out.client_name ?? ''} · by ${u.name}`, link: `/my-tasks?open=${id}` }, u.id);
+    emit('task.assigned', taskPayload(out));
+  }
+  if (statusChange === 'complete') {
+    notify([before.reporting_to_id, before.created_by], { kind: 'task', title: `Completed: ${out.nature_of_work}`, body: `${out.reference_no} · ${out.client_name ?? ''} · by ${u.name}`, link: `/tasks?open=${id}` }, u.id);
+    emit('task.completed', taskPayload(out));
+  } else if (changes.status && before.reporting_to_id && ['Senior approval pending'].includes(String(changes.status))) {
+    notify([before.reporting_to_id], { kind: 'task', title: `Approval needed: ${out.nature_of_work}`, body: `${out.reference_no} · ${out.client_name ?? ''}`, link: `/tasks?open=${id}` }, u.id);
+  }
+  res.json({ task: out });
 });
 
 tasks.delete('/:id', requirePerm('delete'), (req, res) => {
@@ -225,4 +244,72 @@ tasks.post('/:id/followups', (req, res) => {
   if (!str(req.body?.note)) throw bad('Note is required');
   insert('followups', { task_id: id, client_id: t.client_id, lead_id: t.lead_id, note: str(req.body.note, 2000), user_id: req.user!.id, topic: 'task' });
   res.status(201).json({ ok: true });
+});
+
+// ---------- time tracking ----------
+tasks.get('/:id/time', (req, res) => {
+  const id = Number(req.params.id);
+  visibleTask(req, id);
+  const rows = all(`SELECT e.*, u.name AS user_name FROM time_entries e JOIN users u ON u.id = e.user_id WHERE e.task_id = ? ORDER BY e.work_date DESC, e.id DESC`, [id]);
+  res.json({ rows, total_minutes: rows.reduce((s, r) => s + r.minutes, 0), billable_minutes: rows.filter((r) => r.billable).reduce((s, r) => s + r.minutes, 0) });
+});
+tasks.post('/:id/time', (req, res) => {
+  const id = Number(req.params.id);
+  visibleTask(req, id);
+  const b = req.body || {};
+  const minutes = b.minutes !== undefined ? Math.round(Number(b.minutes)) : Math.round(Number(b.hours) * 60);
+  if (!(minutes > 0) || minutes > 24 * 60) throw bad('Enter the time spent (up to 24 hours per entry)');
+  const work_date = date(b.work_date) ?? today();
+  if (work_date > today()) throw bad('The date cannot be in the future');
+  const eid = insert('time_entries', { task_id: id, user_id: req.user!.id, work_date, minutes, note: str(b.note, 300), billable: b.billable === false ? 0 : 1 });
+  res.status(201).json({ id: eid });
+});
+tasks.delete('/:id/time/:eid', (req, res) => {
+  const id = Number(req.params.id);
+  visibleTask(req, id);
+  const e = get('SELECT * FROM time_entries WHERE id = ? AND task_id = ?', [Number(req.params.eid), id]);
+  if (!e) throw notFound('Time entry');
+  if (e.user_id !== req.user!.id && !can(req.user, 'edit')) throw forbidden('Only the person who logged the time or someone with edit rights can remove it');
+  run('DELETE FROM time_entries WHERE id = ?', [e.id]);
+  res.json({ ok: true });
+});
+
+// ---------- bulk actions ----------
+/** Apply the same change to many tasks: reassign, set status, set due date. Every change is logged per task. */
+tasks.post('/bulk', (req, res) => {
+  const b = req.body || {};
+  const ids: number[] = Array.isArray(b.ids) ? [...new Set<number>(b.ids.map(Number).filter(Boolean))].slice(0, 500) : [];
+  if (!ids.length) throw bad('Select at least one task');
+  const u = req.user!;
+  const assignee = b.assignee_id !== undefined ? int(b.assignee_id) : undefined;
+  const status = b.status !== undefined ? oneOf(b.status, TASK_STATUSES, 'Status') : undefined;
+  const due = b.due_date !== undefined ? date(b.due_date) : undefined;
+  if (assignee === undefined && status === undefined && due === undefined) throw bad('Choose what to change');
+  if (assignee !== undefined) { if (!assignee) throw bad('Select the new assignee'); if (!can(u, 'reassign')) throw forbidden('You do not have the right to reassign tasks'); }
+  if ((status !== undefined || due !== undefined) && !can(u, 'edit')) throw forbidden();
+  const newName = assignee ? get('SELECT name FROM users WHERE id = ? AND active = 1', [assignee])?.name : null;
+  if (assignee && !newName) throw bad('Unknown or inactive user');
+  const s = taskScope(req);
+  let changed = 0;
+  const completed: number[] = []; const reassigned: number[] = [];
+  tx(() => {
+    for (const id of ids) {
+      const t = get(`SELECT t.*, a.name AS assignee_name FROM tasks t LEFT JOIN users a ON a.id = t.assignee_id WHERE t.id = ? AND ${s.sql}`, [id, ...s.params]);
+      if (!t) continue;
+      const ch: Record<string, unknown> = {};
+      if (assignee && assignee !== t.assignee_id) { ch.assignee_id = assignee; logTask(id, u.id, 'assignee', t.assignee_name, newName, 'Bulk reassignment'); reassigned.push(id); }
+      if (due !== undefined && due !== t.due_date) { ch.due_date = due; logTask(id, u.id, 'due_date', t.due_date, due, 'Bulk update'); }
+      if (status && status !== t.status) { ch.status = status; logTask(id, u.id, 'status', t.status, status, 'Bulk update'); }
+      if (!Object.keys(ch).length) continue;
+      update('tasks', id, { ...ch, updated_at: new Date().toISOString() });
+      const after = get<TaskRow>('SELECT * FROM tasks WHERE id = ?', [id])!;
+      if (status === 'Completed' && t.status !== 'Completed') { onTaskCompleted(after, u.id); completed.push(id); }
+      else if (status && t.status === 'Completed' && status !== 'Completed') onTaskReopened(after, u.id);
+      changed++;
+    }
+  });
+  if (reassigned.length) notify([assignee], { kind: 'task', title: `${reassigned.length} task${reassigned.length === 1 ? '' : 's'} assigned to you by ${u.name}`, link: '/my-tasks' }, u.id);
+  for (const id of completed) emit('task.completed', taskPayload(get(`${TASK_SELECT} WHERE t.id = ?`, [id])));
+  for (const id of reassigned) emit('task.assigned', taskPayload(get(`${TASK_SELECT} WHERE t.id = ?`, [id])));
+  res.json({ changed, skipped: ids.length - changed });
 });

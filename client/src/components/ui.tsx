@@ -144,6 +144,7 @@ const ROUTE_META: { match: RegExp; section: string; sub?: string }[] = [
   { match: /^\/reminders/, section: 'Compliance', sub: 'WhatsApp and email reminders, templates and the delivery log.' },
   { match: /^\/users/, section: 'Administration', sub: 'Up to 2 admins and 20 users, with rights set individually.' },
   { match: /^\/settings/, section: 'Administration', sub: 'Firm details, lead code format, reminder schedule, channels and catalogues.' },
+  { match: /^\/system/, section: 'Administration', sub: 'Health, server errors, background jobs, webhooks, storage and backups.' },
   { match: /^\/audit/, section: 'Administration', sub: 'Every sign-in, credential view, export and change, with user and time.' },
 ];
 

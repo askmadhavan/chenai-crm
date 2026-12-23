@@ -15,6 +15,9 @@ import { clientRecords } from './routes/client-records.ts';
 import { extras } from './routes/extras.ts';
 import { reports } from './routes/reports.ts';
 import { portal, portalAdmin } from './routes/portal.ts';
+import { quotes } from './routes/quotes.ts';
+import { integrations } from './routes/integrations.ts';
+import './services/monitoring.ts';
 
 import { DEMO } from './demo.ts';
 import { seedDemo } from './demo-seed.ts';
@@ -57,6 +60,8 @@ app.use('/api/clients', clients);
 app.use('/api/clients', clientRecords);
 app.use('/api/billing', billing);
 app.use('/api/reports', reports);
+app.use('/api/quotes', quotes);
+app.use('/api', integrations);
 app.use('/api/portal', portal);
 app.use('/api', portalAdmin);
 app.use('/api', extras);

@@ -10,9 +10,11 @@ import type { TaskRecord } from '../lib/types';
 import { EmptyState, ErrorBox, LoadingTable, PageHead, Pagination, Popover, StaffAvatar, StatusPill } from '../components/ui';
 import { TaskFormModal } from '../components/TaskFormModal';
 import { TaskDrawer } from '../components/TaskDrawer';
+import { BulkTasksBar } from '../components/Platform';
 
 export function TasksPage({ mineOnly = false }: { mineOnly?: boolean }) {
   const { meta, can } = useAuth();
+  const canBulk = can('reassign') || can('edit');
   const qc = useQueryClient();
   const [sp, setSp] = useSearchParams();
 
@@ -32,6 +34,8 @@ export function TasksPage({ mineOnly = false }: { mineOnly?: boolean }) {
   }, [mineOnly, qText, status, paymentStatus, assignee, category, openOnly, overdueOnly, sortDue, limit]);
 
   const [newOpen, setNewOpen] = useState(false);
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const toggleSel = (id: number) => setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const [activeTaskId, setActiveTaskId] = useState<number | null>(() =>
     sp.get('open') && !['1', '0', 'true', 'false'].includes(sp.get('open')!) ? Number(sp.get('open')) : null,
   );
@@ -276,10 +280,17 @@ export function TasksPage({ mineOnly = false }: { mineOnly?: boolean }) {
           />
         ) : (
           <>
+            {selected.size > 0 && <BulkTasksBar ids={[...selected]} onDone={() => setSelected(new Set())} />}
             <div className="table-wrap">
               <table className="t">
                 <thead>
                   <tr>
+                    {canBulk && (
+                      <th style={{ width: 36 }}>
+                        <input type="checkbox" aria-label="Select all on this page" checked={rows.length > 0 && rows.every((r) => selected.has(r.id))}
+                          onChange={(e) => setSelected(e.target.checked ? new Set([...selected, ...rows.map((r) => r.id)]) : new Set([...selected].filter((id) => !rows.some((r) => r.id === id))))} />
+                      </th>
+                    )}
                     <th>S.No</th>
                     <th>Reference</th>
                     <th>Nature of work</th>
@@ -299,6 +310,11 @@ export function TasksPage({ mineOnly = false }: { mineOnly?: boolean }) {
                     const workLabel = `${t.nature_of_work}${t.period_month ? ` · ${fmtMonth(t.period_month)}` : t.period_fy ? ` · FY ${t.period_fy}` : ''}`;
                     return (
                       <tr key={t.id} className="clickable" onClick={() => setActiveTaskId(t.id)}>
+                        {canBulk && (
+                          <td onClick={(e) => e.stopPropagation()}>
+                            <input type="checkbox" aria-label={`Select ${t.reference_no}`} checked={selected.has(t.id)} onChange={() => toggleSel(t.id)} />
+                          </td>
+                        )}
                         <td className="nowrap tnum">{((page - 1) * limit + idx + 1).toLocaleString('en-IN')}</td>
                         <td className="mono">{t.reference_no}</td>
                         <td>

@@ -1115,6 +1115,11 @@ h2 { font-size: 16px; font-weight: 600; letter-spacing: 0; }
 .user-btn .faint { color: rgba(255, 255, 255, 0.8); }
 .menu-pop { border-radius: 6px; border-color: var(--border); box-shadow: var(--shadow-float); color: var(--text); }
 .menu-pop button, .menu-pop a { border-radius: 4px; font-size: 14px; }
+/* Notifications: multi-line items; on phones the panel spans the screen under the app bar. */
+.notif-pop { padding: 0; }
+.notif-pop .notif-item { display: block; height: auto; padding: 10px 12px; text-align: left; border-radius: 0; border-bottom: 1px solid var(--rule); white-space: normal; }
+.notif-pop .notif-head button { height: 28px; width: auto; }
+@media (max-width: 640px) { .notif-pop { position: fixed; top: 52px; left: 8px; right: 8px; width: auto !important; } }
 
 /* ---- navigation pane ---- */
 .sidebar {

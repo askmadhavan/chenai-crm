@@ -12,8 +12,9 @@ import { InvoiceFormModal } from '../components/InvoiceFormModal';
 import { InvoiceDrawer } from '../components/InvoiceDrawer';
 import { PaymentModal } from '../components/PaymentModal';
 import { RetainerPlans } from '../components/Extras';
+import { QuotesTab } from '../components/Platform';
 
-type Tab = 'invoices' | 'payments' | 'unbilled' | 'ageing' | 'retainers';
+type Tab = 'invoices' | 'payments' | 'unbilled' | 'ageing' | 'retainers' | 'quotes';
 
 interface Summary {
   outstanding: number;
@@ -98,12 +99,14 @@ export function BillingPage() {
           </button>
           <button type="button" aria-selected={tab === 'ageing'} onClick={() => setTab('ageing')}>Outstanding by age</button>
           <button type="button" aria-selected={tab === 'retainers'} onClick={() => setTab('retainers')}>Retainers</button>
+          <button type="button" aria-selected={tab === 'quotes'} onClick={() => setTab('quotes')}>Quotations</button>
         </div>
         {tab === 'invoices' && <InvoicesTab onOpen={setActiveInvoice} canExport={can('export')} />}
         {tab === 'payments' && <PaymentsTab onOpenInvoice={setActiveInvoice} canExport={can('export')} />}
         {tab === 'unbilled' && <UnbilledTab onBill={(clientId, taskIds) => setNewOpen({ clientId, taskIds })} />}
         {tab === 'ageing' && <AgeingTab canExport={can('export')} />}
         {tab === 'retainers' && <RetainerPlans />}
+        {tab === 'quotes' && <QuotesTab />}
       </div>
 
       <InvoiceFormModal

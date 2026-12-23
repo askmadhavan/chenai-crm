@@ -1,6 +1,7 @@
 // Client portal: a client's own people sign in (separate logins and session cookie from staff) to see filing status,
 // open work, invoices (view/print/PDF, pay by UPI), shared documents, upload documents and send a message to the firm.
 // Staff side: invite / deactivate portal users from the client profile.
+import { emit, notify } from '../services/events.ts';
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import multer from 'multer';
 import crypto from 'node:crypto';
@@ -16,8 +17,16 @@ import { sendReminder } from '../services/messaging.ts';
 import { DOCUMENT_MAX_BYTES } from '../constants.ts';
 import { fyOf, monthsOfFy } from '../services/periods.ts';
 import { DEMO } from '../demo.ts';
+import { decideQuote, quoteHtml } from '../services/quotes.ts';
+import { ensurePaymentLink, isConfigured } from '../services/razorpay.ts';
 
 export const PORTAL_COOKIE = 'crm_portal';
+/** Client owner and intern get portal activity; fall back to admins when nobody owns the client. */
+export function notifyOwners(clientId: number, n: { kind: string; title: string; body?: string; link?: string }) {
+  const c = get('SELECT assigned_to, assigned_intern FROM clients WHERE id = ?', [clientId]);
+  const ids = [c?.assigned_to, c?.assigned_intern].filter(Boolean);
+  notify(ids.length ? ids : all(`SELECT id FROM users WHERE role = 'admin' AND active = 1`).map((u) => u.id), n);
+}
 const PORTAL_DAYS = 14;
 const INVITE_DAYS = 7;
 const DOC_DIR = path.join(DATA_DIR, 'documents');
@@ -165,12 +174,12 @@ portal.get('/summary', requirePortal, (req, res) => {
   const completed = all(`SELECT t.id, t.reference_no, t.nature_of_work, t.completed_at, t.period_month, t.period_fy, t.srn FROM tasks t
     WHERE t.client_id = ? AND t.status = 'Completed' ORDER BY t.completed_at DESC LIMIT 30`, [cid]);
   const gst = all(`SELECT period, return_type, status FROM gst_returns WHERE client_id = ? AND period BETWEEN ? AND ? ORDER BY period, return_type`, [cid, months[0], months[11]]);
-  const invoices = all(`SELECT id, invoice_no, invoice_date, due_date, total, amount_paid, status, ROUND(total - amount_paid, 2) AS balance
+  const invoices = all(`SELECT id, invoice_no, invoice_date, due_date, total, amount_paid, status, ROUND(total - amount_paid, 2) AS balance, pay_link_url
     FROM invoices WHERE client_id = ? AND status != 'Cancelled' ORDER BY invoice_date DESC, id DESC`, [cid]);
   const documents = all(`SELECT d.id, d.category, d.filename, d.size, d.uploaded_at, d.portal_user_id IS NOT NULL AS from_client FROM documents d
     WHERE d.client_id = ? AND d.deleted_at IS NULL ORDER BY d.uploaded_at DESC LIMIT 200`, [cid]);
   const s = billingSettings();
-  res.json({ client, fy, open, completed, gst, invoices, documents,
+  res.json({ client, fy, open, completed, gst, invoices, documents, online_payments: isConfigured(),
     pay: { upi_id: s.upi_id, bank_name: s.bank_name, account_name: s.account_name, account_no: s.account_no, ifsc: s.ifsc } });
 });
 
@@ -221,6 +230,8 @@ portal.post('/documents', requirePortal, (req, res, next) => {
   run(`INSERT INTO client_notes (client_id, kind, subject, body) VALUES (?, 'Portal', ?, ?)`,
     [pu.client_id, `${files.length} document${files.length === 1 ? '' : 's'} uploaded`, `${pu.name} uploaded: ${names.join(', ')}${note ? `\n${note}` : ''}`]);
   audit(null, 'portal.document_upload', 'client', pu.client_id, { portal_user_id: pu.id, files: names }, req.ip);
+  notifyOwners(pu.client_id, { kind: 'portal', title: `${pu.name} uploaded ${files.length} document${files.length === 1 ? '' : 's'}`, body: names.join(', '), link: `/clients/${pu.client_id}?tab=documents` });
+  emit('portal.upload', { client_id: pu.client_id, portal_user: pu.name, files: names, note });
   res.status(201).json({ ok: true });
 });
 
@@ -230,5 +241,35 @@ portal.post('/messages', requirePortal, (req, res) => {
   if (!body) throw bad('Write your message');
   run(`INSERT INTO client_notes (client_id, kind, subject, body) VALUES (?, 'Portal', ?, ?)`, [pu.client_id, `Message from ${pu.name}`, body]);
   audit(null, 'portal.message', 'client', pu.client_id, { portal_user_id: pu.id }, req.ip);
+  notifyOwners(pu.client_id, { kind: 'portal', title: `Message from ${pu.name}`, body: body.slice(0, 200), link: `/clients/${pu.client_id}?tab=timeline` });
+  emit('portal.message', { client_id: pu.client_id, portal_user: pu.name, body });
   res.status(201).json({ ok: true });
+});
+
+// ---------- quotations in the portal ----------
+portal.get('/quotes', requirePortal, (req, res) => {
+  res.json({ rows: all(`SELECT id, quote_no, quote_date, valid_until, total, status, accepted_at FROM quotes
+    WHERE client_id = ? AND status != 'Draft' ORDER BY id DESC`, [req.portalUser!.client_id]) });
+});
+function portalQuote(req: Request) {
+  const q = get(`SELECT id, client_id, status FROM quotes WHERE id = ?`, [Number(req.params.id)]);
+  if (!q || q.client_id !== req.portalUser!.client_id || q.status === 'Draft') throw notFound('Quotation');
+  return q;
+}
+portal.get('/quotes/:id/print', requirePortal, async (req, res) => res.type('html').send(await quoteHtml(portalQuote(req).id)));
+portal.post('/quotes/:id/decision', requirePortal, (req, res) => {
+  const q = portalQuote(req);
+  const decision = req.body?.decision === 'Declined' ? 'Declined' : req.body?.decision === 'Accepted' ? 'Accepted' : null;
+  if (!decision) throw bad('Choose accept or decline');
+  decideQuote(q.id, decision, `${req.portalUser!.name} (client portal)`, req.body?.reason);
+  audit(null, `portal.quote_${decision.toLowerCase()}`, 'quote', q.id, { portal_user_id: req.portalUser!.id }, req.ip);
+  res.json({ ok: true });
+});
+
+// "Pay online" from the portal: creates or reuses the invoice's Razorpay payment link.
+portal.post('/invoices/:id/pay', requirePortal, async (req, res) => {
+  const d = portalInvoice(req);
+  const link = await ensurePaymentLink(d.invoice.id);
+  audit(null, 'portal.pay_link', 'invoice', d.invoice.id, { portal_user_id: req.portalUser!.id }, req.ip);
+  res.json(link);
 });

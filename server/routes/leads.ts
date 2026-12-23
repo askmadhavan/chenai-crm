@@ -1,4 +1,5 @@
 // Section 5.1 – 5.3: lead creation, assignment, lead-to-entity linking.
+import { emit, notify } from '../services/events.ts';
 import { Router } from 'express';
 import { all, get, run, update, tx } from '../db.ts';
 import { assertPerm, bad, can, leadScope, notFound, paginate, requireAuth, requirePerm, str, int } from '../http.ts';
@@ -92,6 +93,10 @@ leads.patch('/:id', (req, res) => {
   }
   for (const k of editable) if (k in changes && changes[k] !== l[k]) logLead(id, req.user!.id, k, l[k], changes[k]);
   update('leads', id, { ...changes, updated_at: new Date().toISOString() });
+  if (changes.assignee_id) {
+    notify([changes.assignee_id as number], { kind: 'lead', title: `Lead assigned to you: ${l.name}`, body: `${l.lead_code} · ${l.service_required ?? ''}`, link: `/leads?open=${id}` }, req.user!.id);
+    emit('lead.assigned', { id, lead_code: l.lead_code, name: l.name, assignee_id: changes.assignee_id });
+  }
   res.json({ lead: loadLead(id) });
 });
 

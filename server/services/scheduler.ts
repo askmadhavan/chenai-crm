@@ -10,16 +10,19 @@ import { getSetting as gs, setSetting } from '../db.ts';
 import { runRecurring } from './billing.ts';
 import { emailInvoice } from './invoice-mail.ts';
 import { sendScheduledReports } from '../routes/reports.ts';
+import { sendDigests } from './digest.ts';
+import { deliverWebhooks } from './events.ts';
 
 /** Once a day: raise retainer invoices that have fallen due (emailing those set to auto-email) and send scheduled reports. */
 export async function runDailyJobs(force = false) {
   const day = today();
-  if (!force && gs('daily_jobs_last_run', '') === day) return null;
+  if (!force && (gs('daily_jobs_last_run', '') === day || new Date().getHours() < 7)) return null; // after 7 am local, once a day
   setSetting('daily_jobs_last_run', day);
   const r = runRecurring(day);
   for (const c of r.created) if (c.auto_email) await emailInvoice(c.invoice_id).catch((e) => console.error('[scheduler] retainer email', e.message));
   const reports = await sendScheduledReports();
-  return { invoices: r.created.length, errors: r.errors.length, reports };
+  const digests = await sendDigests();
+  return { invoices: r.created.length, errors: r.errors.length, reports, digests };
 }
 
 export interface AutoReminderSettings {
@@ -143,5 +146,7 @@ export function startScheduler() {
     } catch (e) { console.error('[scheduler]', e); }
   };
   setTimeout(tick, 10_000);
+  // Webhook retries run every minute, independently of the slower 10-minute tick.
+  setInterval(() => { deliverWebhooks().catch((e) => console.error('[webhooks]', e)); }, 60_000).unref();
   setInterval(tick, 10 * 60_000).unref();
 }

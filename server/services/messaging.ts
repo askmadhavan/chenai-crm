@@ -190,3 +190,16 @@ export async function testChannel(ch: Channel, to?: string | null): Promise<Chan
   }
   return steps;
 }
+
+/**
+ * Staff-facing email (daily digest, error alerts). Uses the first active email channel, honours simulate mode,
+ * and is not written to the client reminder log.
+ */
+export async function sendInternalEmail(to: string, subject: string, text: string, html?: string) {
+  const ch = get<Channel>(`SELECT * FROM channels WHERE kind = 'email' AND active = 1 ORDER BY send_reminders DESC, id LIMIT 1`);
+  if (!ch || getSetting('messaging_mode', 'simulate') === 'simulate') return { status: 'simulated' as const };
+  try {
+    const r = await sendEmail(ch, to, subject, text, html);
+    return { status: r.simulated ? ('simulated' as const) : ('sent' as const) };
+  } catch (e: any) { return { status: 'failed' as const, error: e.message as string }; }
+}

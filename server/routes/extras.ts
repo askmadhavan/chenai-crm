@@ -94,3 +94,26 @@ extras.get('/calendar/:file', (req, res) => {
   res.setHeader('Cache-Control', 'private, max-age=300');
   res.type('text/calendar; charset=utf-8').send(lines.join('\r\n') + '\r\n');
 });
+
+// ---------- notifications ----------
+extras.get('/notifications', requireAuth, (req, res) => {
+  const limit = Math.min(100, Number(req.query.limit) || 30);
+  res.json({
+    rows: all('SELECT * FROM notifications WHERE user_id = ? ORDER BY id DESC LIMIT ?', [req.user!.id, limit]),
+    unread: get<{ n: number }>('SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND read_at IS NULL', [req.user!.id])!.n,
+  });
+});
+extras.post('/notifications/read', requireAuth, (req, res) => {
+  const ids: number[] = Array.isArray(req.body?.ids) ? req.body.ids.map(Number).filter(Boolean) : [];
+  if (ids.length) run(`UPDATE notifications SET read_at = datetime('now') WHERE user_id = ? AND read_at IS NULL AND id IN (${ids.map(() => '?').join(',')})`, [req.user!.id, ...ids]);
+  else run(`UPDATE notifications SET read_at = datetime('now') WHERE user_id = ? AND read_at IS NULL`, [req.user!.id]);
+  res.json({ ok: true });
+});
+extras.get('/auth/preferences', requireAuth, (req, res) => {
+  const u = get('SELECT notify_digest FROM users WHERE id = ?', [req.user!.id]);
+  res.json({ notify_digest: !!u.notify_digest });
+});
+extras.put('/auth/preferences', requireAuth, (req, res) => {
+  if (req.body?.notify_digest !== undefined) run('UPDATE users SET notify_digest = ? WHERE id = ?', [req.body.notify_digest ? 1 : 0, req.user!.id]);
+  res.json({ ok: true });
+});

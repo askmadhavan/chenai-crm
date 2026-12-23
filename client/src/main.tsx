@@ -22,6 +22,7 @@ import { AuditPage } from './pages/AuditPage';
 import { BillingPage } from './pages/BillingPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { PortalApp } from './portal/PortalApp';
+import { SystemPage } from './pages/SystemPage';
 import { LoadingTable } from './components/ui';
 
 const qc = new QueryClient({
@@ -91,6 +92,14 @@ function AppRoutes() {
           element={
             <AdminOnly>
               <AuditPage />
+            </AdminOnly>
+          }
+        />
+        <Route
+          path="/system"
+          element={
+            <AdminOnly>
+              <SystemPage />
             </AdminOnly>
           }
         />

@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from './api';
 
 export interface BillingMeta {
+  online_payments?: boolean;
   settings: { gst_registered: boolean; state_code: string; default_sac: string; default_gst_rate: number; payment_terms_days: number; configured: boolean };
   states: { code: string; name: string }[];
   modes: string[];

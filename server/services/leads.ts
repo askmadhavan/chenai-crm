@@ -1,4 +1,5 @@
 // Lead creation (manual, WhatsApp, email) — every path goes through createLead so every lead gets a code.
+import { emit, notify } from './events.ts';
 import { get, insert, run, tx } from '../db.ts';
 import { newLeadCode } from './periods.ts';
 import { audit } from './security.ts';
@@ -22,6 +23,8 @@ export function createLead(input: LeadInput, userId: number | null) {
     run('INSERT INTO lead_history (lead_id, user_id, field, new_value, note) VALUES (?,?,?,?,?)',
       [id, userId, 'created', lead_code, `Lead created via ${input.source || 'Manual'}`]);
     audit(userId, 'lead.create', 'lead', id, { lead_code, source: input.source || 'Manual' });
+    emit('lead.created', { id, lead_code, name: input.name, mobile: input.mobile ?? null, email: input.email ?? null, source: input.source || 'Manual', service_required: input.service_required ?? null });
+    if (input.assignee_id) notify([input.assignee_id], { kind: 'lead', title: `Lead assigned to you: ${input.name}`, body: lead_code, link: `/leads?open=${id}` }, userId);
     return { id, lead_code };
   });
 }

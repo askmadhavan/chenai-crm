@@ -31,6 +31,21 @@ Stack: React 19 + Vite (client), Express 5 on Node.js 24+ with the built-in `nod
 - **Calendar sync** (user menu → Calendar sync): a private iCal link with your task due dates and the DSC expiries of clients you
   own, for Google Calendar, Outlook or Apple Calendar.
 - **Custom fields** (Settings → Custom fields): extra text, number, date, dropdown or yes/no fields on clients and leads.
+- **Quotations** (Billing → Quotations, or “Quotation” on a lead): fee proposals with GST, emailed as PDF, accepted or declined by
+  staff or by the client in the portal. An accepted quotation creates one task per line with the quoted fee, so it reaches
+  “Ready to bill” when the work is done.
+- **Online payments** (Settings → Online payments): with Razorpay keys, invoices carry a “Pay online” link (UPI, cards,
+  netbanking) in the email, on the printed invoice and in the client portal. Paid links are recorded automatically via the
+  `payment_link.paid` webhook (signature verified, recorded once). Without keys, the UPI QR on each invoice still works.
+- **Notifications**: a bell in the top bar for work assigned to you, completions, approvals needed, payments received, client
+  portal messages and uploads, and accepted quotations, plus an optional morning email digest of overdue and due-soon work.
+- **Bulk actions**: tick tasks to reassign them, change status or set a due date together; tick clients to change owner, intern or
+  ITR preparer.
+- **Time tracking**: log hours on any task (billable or not); report hours by staff, client, service or month under Reports.
+- **Public API and webhooks** (Settings → Integrations, docs at `/api/docs`): API keys (read-only or read/write, acting with the
+  creator's rights) for every endpoint, and signed webhooks for 14 events with automatic retries.
+- **System page** (Administration → System): health, server errors with stack traces (also emailed to admins, at most hourly per
+  error), background jobs, webhook failures, storage and last backup. `GET /api/health` is for uptime monitors.
 - **Two-step sign-in** with any authenticator app, plus recovery codes. Admins can require it for everyone
   (Settings → Sign-in security) and reset it for a user who loses their phone.
 
@@ -102,6 +117,12 @@ docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
 Caddy serves the app on HTTPS with an automatic certificate. The database, uploaded documents and key live in the `crm-data` volume.
 
 **Keep `CRM_ENCRYPTION_KEY` somewhere safe outside the server.** Without it, stored portal logins cannot be decrypted.
+
+### One firm per installation
+
+Each firm runs its own installation (its own server or container, database, documents and encryption key). That keeps every
+firm's client data fully separate and lets each firm back up, restore or move independently. To serve several firms, run one
+container per firm, each with its own domain and `crm-data` volume.
 
 ### Backups
 

@@ -588,6 +588,102 @@ CREATE TABLE IF NOT EXISTS portal_sessions (
   expires_at TEXT NOT NULL
 );
 `);
+db.exec(`
+CREATE TABLE IF NOT EXISTS notifications (
+  id INTEGER PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  title TEXT NOT NULL,
+  body TEXT,
+  link TEXT,
+  read_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, read_at, id);
+
+CREATE TABLE IF NOT EXISTS time_entries (
+  id INTEGER PRIMARY KEY,
+  task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  work_date TEXT NOT NULL,
+  minutes INTEGER NOT NULL,
+  note TEXT,
+  billable INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_time_task ON time_entries(task_id);
+CREATE INDEX IF NOT EXISTS idx_time_user ON time_entries(user_id, work_date);
+
+CREATE TABLE IF NOT EXISTS quotes (
+  id INTEGER PRIMARY KEY,
+  quote_no TEXT NOT NULL UNIQUE,
+  client_id INTEGER REFERENCES clients(id),
+  lead_id INTEGER REFERENCES leads(id),
+  quote_date TEXT NOT NULL,
+  valid_until TEXT,
+  place_of_supply TEXT,
+  supply_type TEXT NOT NULL DEFAULT 'intra',
+  bill_to_name TEXT, bill_to_address TEXT, bill_to_gstin TEXT, bill_to_email TEXT,
+  subtotal REAL NOT NULL DEFAULT 0, cgst REAL NOT NULL DEFAULT 0, sgst REAL NOT NULL DEFAULT 0, igst REAL NOT NULL DEFAULT 0, total REAL NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'Draft',  -- Draft | Sent | Accepted | Declined
+  notes TEXT,
+  sent_at TEXT, accepted_at TEXT, accepted_by TEXT, declined_reason TEXT,
+  invoice_id INTEGER REFERENCES invoices(id),
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS quote_lines (
+  id INTEGER PRIMARY KEY,
+  quote_id INTEGER NOT NULL REFERENCES quotes(id) ON DELETE CASCADE,
+  task_type_id INTEGER REFERENCES task_types(id),
+  description TEXT NOT NULL, sac TEXT, qty REAL NOT NULL DEFAULT 1, rate REAL NOT NULL DEFAULT 0,
+  gst_rate REAL NOT NULL DEFAULT 18, amount REAL NOT NULL DEFAULT 0, tax REAL NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS api_keys (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  prefix TEXT NOT NULL,
+  key_hash TEXT NOT NULL UNIQUE,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  scope TEXT NOT NULL DEFAULT 'read',   -- read | write
+  last_used_at TEXT,
+  revoked_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS webhook_endpoints (
+  id INTEGER PRIMARY KEY,
+  url TEXT NOT NULL,
+  events TEXT NOT NULL DEFAULT '[]',
+  secret_enc TEXT NOT NULL,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS webhook_deliveries (
+  id INTEGER PRIMARY KEY,
+  endpoint_id INTEGER NOT NULL REFERENCES webhook_endpoints(id) ON DELETE CASCADE,
+  event TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',  -- pending | sent | failed
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_attempt_at TEXT NOT NULL DEFAULT (datetime('now')),
+  response_code INTEGER,
+  error TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  delivered_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_webhook_pending ON webhook_deliveries(status, next_attempt_at);
+
+CREATE TABLE IF NOT EXISTS error_log (
+  id INTEGER PRIMARY KEY,
+  at TEXT NOT NULL DEFAULT (datetime('now')),
+  method TEXT, path TEXT, message TEXT, stack TEXT, user_id INTEGER, fingerprint TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_error_log_at ON error_log(at);
+`);
+addColumn('users', 'notify_digest', 'INTEGER NOT NULL DEFAULT 1');
+addColumn('invoices', 'pay_link_id', 'TEXT');
+addColumn('invoices', 'pay_link_url', 'TEXT');
 addColumn('users', 'calendar_token', 'TEXT');
 addColumn('documents', 'portal_user_id', 'INTEGER');
 // Two-step sign-in (TOTP authenticator apps)

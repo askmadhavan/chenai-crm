@@ -103,7 +103,7 @@ test('recurring retainer plans raise invoices and catch up missed periods', asyn
 
 test('report builder: run, totals, saved reports and permissions', async () => {
   const cat = await ok('GET', '/reports/catalog');
-  assert.deepEqual(cat.datasets.map((d: any) => d.key), ['revenue', 'collections', 'tasks', 'leads']);
+  assert.deepEqual(cat.datasets.map((d: any) => d.key), ['revenue', 'collections', 'tasks', 'time', 'leads']);
   const r = await ok('POST', '/reports/run', { dataset: 'revenue', group_by: ['client'], measures: ['total', 'invoices'] });
   assert.ok(r.rows.length >= 1);
   assert.equal(r.columns[1].money, true);
@@ -119,7 +119,7 @@ test('report builder: run, totals, saved reports and permissions', async () => {
   await ok('POST', '/users', { name: 'Plain', email: 'plain@test.local', password: 'Staff12345', permissions: ['view_all'] });
   const c = (await api('POST', '/auth/login', { email: 'plain@test.local', password: 'Staff12345' })).setCookie!.split(';')[0];
   const cat2 = await ok('GET', '/reports/catalog', undefined, c);
-  assert.deepEqual(cat2.datasets.map((d: any) => d.key), ['tasks', 'leads'], 'money datasets need the billing right');
+  assert.deepEqual(cat2.datasets.map((d: any) => d.key), ['tasks', 'time', 'leads'], 'money datasets need the billing right');
   await fails(403, 'POST', '/reports/run', { dataset: 'revenue', group_by: ['client'], measures: ['total'] }, c);
   assert.ok((await ok('GET', '/reports/saved', undefined, c)).rows.some((x: any) => x.id === saved.id), 'shared reports are visible');
   await fails(404, 'DELETE', `/reports/saved/${saved.id}`, undefined, c);

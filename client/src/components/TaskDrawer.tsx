@@ -9,6 +9,7 @@ import { fmtDate, fmtDateTime, fmtMoney } from '../lib/format';
 import type { FollowupEntry, HistoryEntry, ReminderRecord, TaskRecord } from '../lib/types';
 import { AutoMark, Drawer, ErrorBox, LoadingTable, StatusPill } from './ui';
 import { SendReminderModal, type SendReminderTarget } from './SendReminderModal';
+import { TimeLog } from './Platform';
 
 interface TaskDetailResponse {
   task: TaskRecord;
@@ -553,6 +554,10 @@ export function TaskDrawer({
                 </div>
               )}
             </section>
+
+            <hr className="sep" />
+
+            <TimeLog taskId={t.id} />
 
             <hr className="sep" />
 

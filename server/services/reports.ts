@@ -66,6 +66,22 @@ export const DATASETS: Record<string, Dataset> = {
       fees: { label: 'Fees on tasks', sql: 'SUM(COALESCE(t.fee_amount, 0))', money: true },
     },
   },
+  time: {
+    label: 'Time logged', date: 'e.work_date', dateLabel: 'Work date',
+    from: `time_entries e JOIN tasks t ON t.id = e.task_id JOIN users u ON u.id = e.user_id LEFT JOIN clients c ON c.id = t.client_id
+      LEFT JOIN task_types tt ON tt.id = t.task_type_id`,
+    scope: (req) => { if (can(req.user, 'view_all')) return { sql: '1=1', params: [] }; return { sql: 'e.user_id = ?', params: [req.user!.id] }; },
+    dims: {
+      staff: { label: 'Staff', sql: 'u.name' }, client: { label: 'Client', sql: `COALESCE(c.name, 'Lead / no client')` },
+      service: { label: 'Nature of work', sql: 't.nature_of_work' }, category: { label: 'Service category', sql: `COALESCE(tt.category, 'Other')` },
+      month: { label: 'Month', sql: month('e.work_date') }, billable: { label: 'Billable', sql: `CASE WHEN e.billable THEN 'Billable' ELSE 'Non-billable' END` },
+    },
+    measures: {
+      hours: { label: 'Hours', sql: 'ROUND(SUM(e.minutes) / 60.0, 1)' },
+      billable_hours: { label: 'Billable hours', sql: 'ROUND(SUM(CASE WHEN e.billable THEN e.minutes ELSE 0 END) / 60.0, 1)' },
+      entries: { label: 'Entries', sql: 'COUNT(*)' }, tasks: { label: 'Tasks', sql: 'COUNT(DISTINCT e.task_id)' },
+    },
+  },
   leads: {
     label: 'Leads', date: 'date(l.created_at)', dateLabel: 'Captured on',
     from: `leads l LEFT JOIN users u ON u.id = l.assignee_id`,
@@ -118,7 +134,7 @@ export function runReport(req: Request, cfg: ReportConfig) {
   // totals only for additive measures
   const totals: Record<string, number | null> = {};
   measures.forEach((m, i) => {
-    const additive = /^(SUM|COUNT)\(/.test(ds.measures[m].sql);
+    const additive = /^(ROUND\()?(SUM|COUNT)\(/.test(ds.measures[m].sql);
     totals[`m${i}`] = additive ? Math.round(rows.reduce((s, r) => s + (Number(r[`m${i}`]) || 0), 0) * 100) / 100 : null;
   });
   return { columns, rows, totals, dataset: ds.label };

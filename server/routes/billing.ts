@@ -10,6 +10,7 @@ import {
 import { renderInvoiceHtml } from '../services/invoice-html.ts';
 import { renderInvoicePdf } from '../services/invoice-pdf.ts';
 import { emailInvoice } from '../services/invoice-mail.ts';
+import { cancelPaymentLink, ensurePaymentLink, razorpayPublic, saveRazorpay } from '../services/razorpay.ts';
 import { today } from '../services/periods.ts';
 import { GST_RATES, GST_STATES, INVOICE_STATUSES, PAYMENT_MODES } from '../constants.ts';
 
@@ -18,7 +19,7 @@ billing.use(requireAuth, requirePerm('billing'));
 
 billing.get('/meta', (_req, res) => {
   const s = billingSettings();
-  res.json({ settings: { gst_registered: s.gst_registered, state_code: s.state_code, default_sac: s.default_sac, default_gst_rate: s.default_gst_rate,
+  res.json({ online_payments: razorpayPublic().configured, settings: { gst_registered: s.gst_registered, state_code: s.state_code, default_sac: s.default_sac, default_gst_rate: s.default_gst_rate,
     payment_terms_days: s.payment_terms_days, configured: !!(s.address && (!s.gst_registered || s.gstin)) },
     states: GST_STATES, modes: PAYMENT_MODES, gstRates: GST_RATES, statuses: INVOICE_STATUSES });
 });
@@ -103,10 +104,11 @@ billing.get('/invoices/:id/print', async (req, res) => {
   res.type('html').send(await renderInvoiceHtml(d));
 });
 
-billing.post('/invoices/:id/cancel', (req, res) => {
+billing.post('/invoices/:id/cancel', async (req, res) => {
   const id = Number(req.params.id);
   const d = visibleInvoice(req, id);
   cancelInvoice(id, String(req.body?.reason || ''), req.user!.id);
+  await cancelPaymentLink(id).catch(() => null);
   audit(req.user!.id, 'invoice.cancel', 'invoice', id, { invoice_no: d.invoice.invoice_no, reason: req.body?.reason }, req.ip);
   res.json(invoiceDetail(id));
 });
@@ -125,6 +127,21 @@ billing.get('/invoices/:id/pdf', async (req, res) => {
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', `${req.query.inline === '1' ? 'inline' : 'attachment'}; filename="${d.invoice.invoice_no.replace(/\//g, '-')}.pdf"`);
   res.send(pdf);
+});
+
+// ---------- online payments (Razorpay) ----------
+billing.get('/razorpay', requireAdmin, (_req, res) => res.json(razorpayPublic()));
+billing.put('/razorpay', requireAdmin, (req, res) => {
+  const r = saveRazorpay(req.body || {});
+  audit(req.user!.id, 'settings.razorpay', 'settings', null, { enabled: r.enabled, key_id: r.key_id }, req.ip);
+  res.json(r);
+});
+billing.post('/invoices/:id/payment-link', async (req, res) => {
+  const id = Number(req.params.id);
+  visibleInvoice(req, id);
+  const link = await ensurePaymentLink(id);
+  audit(req.user!.id, 'invoice.payment_link', 'invoice', id, { link: link.id }, req.ip);
+  res.json(link);
 });
 
 // ---------- recurring retainer plans ----------

@@ -8,6 +8,7 @@ import { newTaskRef, monthsOfFy, fyOf, prevFy } from './services/periods.ts';
 
 import { createInvoice, recordPayment, saveBillingSettings, savePlan } from './services/billing.ts';
 import { saveField, saveValues } from './services/custom-fields.ts';
+import { saveQuote } from './services/quotes.ts';
 
 export function seedDemo() {
   let seed = 42;
@@ -192,5 +193,20 @@ function seedDemoBilling() {
     config: JSON.stringify({ dataset: 'revenue', group_by: ['category'], measures: ['total', 'invoices'], sort: 'value', range: 'this_fy' }) });
   insert('saved_reports', { name: 'Tasks completed by staff this month', user_id: 1, shared: 1,
     config: JSON.stringify({ dataset: 'tasks', group_by: ['staff'], measures: ['completed', 'overdue', 'on_time'], sort: 'value', range: 'this_month' }) });
+  // Quotations: one awaiting the demo client's reply in the portal, one accepted by a lead.
+  const q1 = saveQuote({ client_id: 1, lines: [{ description: 'Statutory audit FY 2026-27', rate: 35000 }, { description: 'Tax audit (Form 3CD)', rate: 15000 }],
+    notes: 'Government fees at actuals.' }, 1);
+  run(`UPDATE quotes SET status = 'Sent', sent_at = datetime('now', '-2 days') WHERE id = ?`, [q1]);
+  const firstLead = get(`SELECT id FROM leads WHERE status IN ('New','Assigned') ORDER BY id LIMIT 1`);
+  if (firstLead) {
+    const q2 = saveQuote({ lead_id: firstLead.id, lines: [{ description: 'Private limited incorporation (SPICe+, 2 DSC, PAN/TAN)', rate: 14000 }] }, 1);
+    run(`UPDATE quotes SET status = 'Accepted', sent_at = datetime('now', '-5 days'), accepted_at = datetime('now', '-3 days'), accepted_by = 'Client (by phone, recorded by staff)' WHERE id = ?`, [q2]);
+  }
+  // Time logged on recent completed work, and a few notifications for the admin.
+  const recent = all(`SELECT id, assignee_id, completed_at FROM tasks WHERE status = 'Completed' AND completed_at IS NOT NULL AND assignee_id IS NOT NULL ORDER BY id DESC LIMIT 40`);
+  recent.forEach((t, i) => insert('time_entries', { task_id: t.id, user_id: t.assignee_id, work_date: t.completed_at, minutes: 30 + (i % 6) * 45, note: i % 3 ? 'Preparation and filing' : 'Client call and review', billable: i % 7 ? 1 : 0 }));
+  for (const [title, body, link] of [['Payment received: ₹17,700 from Anand Textiles Private Limited', 'RCPT/26-27/0001 · invoice paid', '/clients/1?tab=billing'],
+    ['Message from Anand (promoter)', 'Please confirm the GSTR-3B due date for December.', '/clients/1?tab=timeline']] as const)
+    insert('notifications', { user_id: 1, kind: 'demo', title, body, link });
   insert('portal_users', { client_id: 1, name: 'Anand (promoter)', email: 'portal@anandtextiles.example', password_hash: hashPassword(process.env.CRM_DEMO_PASSWORD || 'Demo@1234'), created_by: 1 });
 }

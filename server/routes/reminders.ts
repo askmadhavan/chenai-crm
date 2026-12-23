@@ -8,11 +8,20 @@ import { audit, encrypt, decrypt } from '../services/security.ts';
 import { contextVars, renderTemplate, sendReminder, recipientsFor, testChannel, type Channel, type WhatsAppConfig } from '../services/messaging.ts';
 import { captureInbound } from '../services/leads.ts';
 import { runAutoReminders, pollEmailLeads } from '../services/scheduler.ts';
+import { handleRazorpayEvent, verifyRazorpaySignature } from '../services/razorpay.ts';
 
 export const reminders = Router();
 
 // ---------- inbound webhooks (no session; authenticated by token / signature) ----------
 export const webhooks = Router();
+
+// Razorpay payment-link events (online payments against invoices). Signature over the raw body.
+webhooks.post('/razorpay', (req: Request & { rawBody?: Buffer }, res) => {
+  if (!req.rawBody || !verifyRazorpaySignature(req.rawBody, String(req.headers['x-razorpay-signature'] || ''))) return res.status(400).json({ error: 'Invalid signature' });
+  const r = handleRazorpayEvent(req.body);
+  audit(null, 'razorpay.webhook', 'invoice', (r as any).invoice_id ?? null, { event: req.body?.event, ...r });
+  res.json({ ok: true, ...r });
+});
 
 /** Constant-time string comparison for tokens and signatures. */
 const safeEq = (a: string, b: string) => {

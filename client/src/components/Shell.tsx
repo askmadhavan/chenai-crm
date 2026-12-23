@@ -20,6 +20,7 @@ import {
   ShieldCheck,
   CalendarDays,
   ChartColumn,
+  Activity,
   ShieldAlert,
   SlidersHorizontal,
   UsersRound,
@@ -31,6 +32,7 @@ import { useAuth } from '../lib/auth';
 import { BrandMark, Modal, StaffAvatar, StatusPill } from './ui';
 import { TwoStepModal } from './TwoStepModal';
 import { CalendarFeedModal } from './Extras';
+import { NotificationBell } from './Platform';
 
 interface SearchResponse {
   clients?: { id: number; name: string; lead_code: string; entity_type: string; status: string }[];
@@ -267,6 +269,7 @@ export function Shell() {
 
           <div className="spacer" />
 
+          <NotificationBell />
           <button
             type="button"
             className="appbar-icon"
@@ -411,6 +414,10 @@ export function Shell() {
               <NavLink to="/audit" title={collapsed ? 'Audit log' : undefined}>
                 <ShieldAlert size={16} strokeWidth={1.5} />
                 <span>Audit log</span>
+              </NavLink>
+              <NavLink to="/system" title={collapsed ? 'System' : undefined}>
+                <Activity size={16} strokeWidth={1.5} />
+                <span>System</span>
               </NavLink>
             </div>
           )}

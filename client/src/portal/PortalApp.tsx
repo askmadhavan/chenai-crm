@@ -15,7 +15,8 @@ interface Summary {
   open: { id: number; reference_no: string; nature_of_work: string; status: string; due_date: string | null; period_month: string | null; period_fy: string | null }[];
   completed: { id: number; reference_no: string; nature_of_work: string; completed_at: string | null; period_month: string | null; period_fy: string | null; srn: string | null }[];
   gst: { period: string; return_type: string; status: string }[];
-  invoices: { id: number; invoice_no: string; invoice_date: string; due_date: string | null; total: number; amount_paid: number; status: string; balance: number }[];
+  invoices: { id: number; invoice_no: string; invoice_date: string; due_date: string | null; total: number; amount_paid: number; status: string; balance: number; pay_link_url: string | null }[];
+  online_payments: boolean;
   documents: { id: number; category: string; filename: string; size: number; uploaded_at: string; from_client: number }[];
   pay: { upi_id: string; bank_name: string; account_name: string; account_no: string; ifsc: string };
 }
@@ -154,6 +155,7 @@ function PortalHome({ me }: { me: Me }) {
                       <td className="mono">{i.invoice_no}</td><td className="nowrap">{fmtDate(i.invoice_date)}</td><td className="nowrap">{fmtDate(i.due_date)}</td>
                       <td className="num">{inr(i.total)}</td><td className="num">{inr(i.balance)}</td><td><StatusPill value={i.status} /></td>
                       <td className="num nowrap">
+                        {d.online_payments && i.balance > 0 && <PayOnline invoiceId={i.id} />}
                         <a className="btn ghost sm icon" aria-label="View and pay" href={`/api/portal/invoices/${i.id}/print`} target="_blank" rel="noopener"><Printer size={14} /></a>
                         <a className="btn ghost sm icon" aria-label="Download PDF" href={`/api/portal/invoices/${i.id}/pdf`}><Download size={14} /></a>
                       </td>
@@ -184,6 +186,8 @@ function PortalHome({ me }: { me: Me }) {
                 </table></div>
               </div>
             )}
+
+            <PortalQuotes />
 
             <div className="grid g2">
               <DocumentsPanel docs={d.documents} />
@@ -254,6 +258,47 @@ function MessagePanel() {
         <textarea className="input" rows={5} maxLength={4000} value={body} onChange={(e) => setBody(e.target.value)} placeholder="Questions, instructions or anything we should know" />
         <div className="row"><div className="spacer" /><button type="submit" className="btn primary sm" disabled={!body.trim() || m.isPending}><Send size={14} /> Send</button></div>
       </form>
+    </div>
+  );
+}
+
+function PayOnline({ invoiceId }: { invoiceId: number }) {
+  const m = useMutation({
+    mutationFn: () => api<{ url: string }>(`/portal/invoices/${invoiceId}/pay`, { method: 'POST', body: {} }),
+    onSuccess: (r) => { window.location.href = r.url; },
+    onError: (e: Error) => toast.error(e.message),
+  });
+  return <button type="button" className="btn primary sm" disabled={m.isPending} onClick={() => m.mutate()} style={{ marginRight: 4 }}>{m.isPending ? 'Opening…' : 'Pay online'}</button>;
+}
+
+function PortalQuotes() {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ['portal', 'quotes'], queryFn: () => api<{ rows: { id: number; quote_no: string; quote_date: string; valid_until: string | null; total: number; status: string }[] }>('/portal/quotes') });
+  const decide = useMutation({
+    mutationFn: ({ id, decision }: { id: number; decision: string }) => api(`/portal/quotes/${id}/decision`, { method: 'POST', body: { decision } }),
+    onSuccess: (_r, v) => { toast.success(v.decision === 'Accepted' ? 'Thank you. We have been notified and will start the work.' : 'Noted. We have been notified.'); qc.invalidateQueries({ queryKey: ['portal', 'quotes'] }); },
+    onError: (e: Error) => toast.error(e.message),
+  });
+  if (!q.data?.rows.length) return null;
+  return (
+    <div className="panel">
+      <div className="panel-head"><h2>Quotations</h2></div>
+      <div className="table-wrap"><table className="t">
+        <thead><tr><th>Quotation</th><th>Date</th><th>Valid until</th><th className="num">Amount</th><th>Status</th><th /></tr></thead>
+        <tbody>{q.data.rows.map((r) => (
+          <tr key={r.id}>
+            <td className="mono">{r.quote_no}</td><td className="nowrap">{fmtDate(r.quote_date)}</td><td className="nowrap">{fmtDate(r.valid_until)}</td>
+            <td className="num">{inr(r.total)}</td><td><StatusPill value={r.status === 'Sent' ? 'Awaiting your reply' : r.status} tone={r.status === 'Accepted' ? 'good' : r.status === 'Declined' ? 'bad' : 'warn'} /></td>
+            <td className="num nowrap">
+              <a className="btn ghost sm icon" aria-label="View quotation" href={`/api/portal/quotes/${r.id}/print`} target="_blank" rel="noopener"><Printer size={14} /></a>
+              {r.status === 'Sent' && <>
+                <button type="button" className="btn ghost sm" disabled={decide.isPending} onClick={() => decide.mutate({ id: r.id, decision: 'Declined' })}>Decline</button>
+                <button type="button" className="btn primary sm" disabled={decide.isPending} onClick={() => decide.mutate({ id: r.id, decision: 'Accepted' })}>Accept</button>
+              </>}
+            </td>
+          </tr>
+        ))}</tbody>
+      </table></div>
     </div>
   );
 }

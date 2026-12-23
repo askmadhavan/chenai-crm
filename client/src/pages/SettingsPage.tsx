@@ -8,6 +8,7 @@ import { fmtDateTime } from '../lib/format';
 import type { ChannelRecord } from '../lib/types';
 import { ErrorBox, LoadingTable, Modal, PageHead, StatusPill } from '../components/ui';
 import { CustomFieldsSettings } from '../components/Extras';
+import { IntegrationsSettings, OnlinePaymentsSettings } from '../components/Platform';
 
 interface SettingsResponse {
   firm_name: string;
@@ -264,6 +265,8 @@ export function SettingsPage() {
           <InvoicingSettingsPanel />
           <SecuritySettingsPanel />
           <CustomFieldsSettings />
+          <OnlinePaymentsSettings />
+          <IntegrationsSettings />
 
           {/* Channels & Webhooks */}
           <div className="panel">

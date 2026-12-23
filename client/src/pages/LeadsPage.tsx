@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bell, Building2, Download, Plus, UserPlus } from 'lucide-react';
 import { toast } from 'sonner';
 import { CustomFieldsCard } from '../components/Extras';
+import { QuoteFormModal } from '../components/Platform';
 import { api, downloadExcel, qs } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { fmtDate, fmtDateTime } from '../lib/format';
@@ -501,6 +502,7 @@ function LeadDrawer({
   onRefresh: () => void;
 }) {
   const { meta, can } = useAuth();
+  const [quoteOpen, setQuoteOpen] = useState(false);
   const l = detail?.lead;
 
   const [name, setName] = useState('');
@@ -598,6 +600,9 @@ function LeadDrawer({
             )}
             {can('create') && l.status !== 'Dropped' && (
               <>
+                <button type="button" className="btn" onClick={() => setQuoteOpen(true)}>
+                  Quotation
+                </button>
                 <button type="button" className="btn" onClick={onAssign}>
                   Assign work
                 </button>
@@ -633,6 +638,7 @@ function LeadDrawer({
             </span>
           </div>
           <CustomFieldsCard entity="lead" id={l.id} compact />
+          <QuoteFormModal open={quoteOpen} onClose={() => setQuoteOpen(false)} leadId={l.id} onCreated={(id) => { window.location.href = `/billing?tab=quotes&quote=${id}`; }} />
 
           {l.status !== 'Dropped' && can('create') && detail.tasks.length === 0 && (
             <div className="quick-bar">

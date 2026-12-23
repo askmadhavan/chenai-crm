@@ -212,7 +212,7 @@ export const GST_STATES: { code: string; name: string }[] = [
 export const stateName = (code?: string | null) => GST_STATES.find((s) => s.code === code)?.name ?? '';
 
 export const INVOICE_STATUSES = ['Issued', 'Partially paid', 'Paid', 'Cancelled'] as const;
-export const PAYMENT_MODES = ['UPI', 'Bank transfer (NEFT/RTGS/IMPS)', 'Cheque', 'Cash', 'Card', 'Other'] as const;
+export const PAYMENT_MODES = ['UPI', 'Bank transfer (NEFT/RTGS/IMPS)', 'Cheque', 'Cash', 'Card', 'Online (Razorpay)', 'Other'] as const;
 export const GST_RATES = [0, 5, 12, 18, 28] as const;
 // SAC 9982: legal and accounting services. 998221 financial auditing, 998222 accounting & bookkeeping, 998231 corporate tax consulting.
 export const DEFAULT_SAC = '998222';

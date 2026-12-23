@@ -36,6 +36,19 @@ function parseCookies(header?: string) {
 }
 
 export function loadUser(req: Request, _res: Response, next: NextFunction) {
+  // Public API: "Authorization: Bearer crm_…" acts as the key's owner. Read-only keys may only GET.
+  const auth = req.headers.authorization;
+  if (auth?.startsWith('Bearer ')) {
+    const key = auth.slice(7).trim();
+    const row = get(`SELECT k.id AS key_id, k.scope, u.* FROM api_keys k JOIN users u ON u.id = k.user_id
+      WHERE k.key_hash = ? AND k.revoked_at IS NULL AND u.active = 1`, [sha256(key)]);
+    if (!row) return next(new HttpError(401, 'Invalid or revoked API key'));
+    if (row.scope !== 'write' && !['GET', 'HEAD'].includes(req.method)) return next(new HttpError(403, 'This API key is read-only'));
+    run(`UPDATE api_keys SET last_used_at = datetime('now') WHERE id = ?`, [row.key_id]);
+    req.user = { ...toSessionUser(row), mfa_setup_required: false };
+    (req as any).apiKeyId = row.key_id;
+    return next();
+  }
   const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
   if (token) {
     const row = get(`SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id
@@ -63,7 +76,7 @@ export function toSessionUser(row: any): SessionUser {
 /** While two-step setup is pending, only sign-in/out, the setup endpoints and meta are allowed. */
 export function enforceMfaSetup(req: Request, _res: Response, next: NextFunction) {
   if (!req.user?.mfa_setup_required) return next();
-  if (/^\/api\/(auth\/|meta$|portal\/|calendar\/)/.test(req.originalUrl.split('?')[0])) return next();
+  if (/^\/api\/(auth\/|meta$|portal\/|calendar\/|health$|docs$)/.test(req.originalUrl.split('?')[0])) return next();
   next(new HttpError(403, 'Set up two-step sign-in to continue', { code: 'mfa_setup_required' }));
 }
 
@@ -105,6 +118,10 @@ export function assertClientVisible(req: Request, clientId: number) {
   if (!get(`SELECT 1 FROM clients c WHERE c.id = ? AND ${s.sql}`, [clientId, ...s.params])) throw notFound('Client');
 }
 
+/** Hook set by the monitoring service (avoids an import cycle). */
+let logServerError: (err: any, req: Request) => void = () => {};
+export const setErrorLogger = (fn: typeof logServerError) => { logServerError = fn; };
+
 export function errorHandler(err: any, _req: Request, res: Response, _next: NextFunction) {
   if (err instanceof HttpError) return res.status(err.status).json({ error: err.message, details: err.details });
   const msg = String(err?.message || err);
@@ -112,6 +129,7 @@ export function errorHandler(err: any, _req: Request, res: Response, _next: Next
   if (/cannot be edited|cannot be deleted/.test(msg)) return res.status(409).json({ error: msg.replace(/^.*?: /, '') });
   if (err?.type === 'entity.parse.failed') return res.status(400).json({ error: 'Invalid JSON body' });
   console.error(err);
+  try { logServerError(err, _req); } catch { /* never let logging break the response */ }
   res.status(500).json({ error: 'Something went wrong on the server. The error has been logged.' });
 }
 

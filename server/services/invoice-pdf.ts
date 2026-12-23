@@ -8,10 +8,10 @@ import { stateName } from '../constants.ts';
 const money = (n: number) => Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const d = (s?: string | null) => (s ? new Date(s + 'T00:00:00Z').toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '-');
 
-export async function renderInvoicePdf(detail: { invoice: any; lines: any[] }): Promise<Buffer> {
+export async function renderInvoicePdf(detail: { invoice: any; lines: any[] }, opts: { quote?: boolean } = {}): Promise<Buffer> {
   const { invoice: inv, lines } = detail;
   const s = billingSettings();
-  const balance = inv.status === 'Cancelled' ? 0 : Math.max(0, inv.total - inv.amount_paid);
+  const balance = opts.quote || inv.status === 'Cancelled' ? 0 : Math.max(0, inv.total - inv.amount_paid);
   let qrPng: Buffer | null = null;
   if (s.upi_id && balance > 0) {
     const uri = `upi://pay?pa=${encodeURIComponent(s.upi_id)}&pn=${encodeURIComponent(s.legal_name)}&am=${balance.toFixed(2)}&cu=INR&tn=${encodeURIComponent(inv.invoice_no)}`;
@@ -35,11 +35,11 @@ export async function renderInvoicePdf(detail: { invoice: any; lines: any[] }): 
   if (contact) doc.fillColor(muted).text(contact);
   const leftBottom = doc.y;
 
-  doc.font('Helvetica-Bold').fontSize(16).fillColor(head).text(inv.supply_type === 'none' ? 'Bill of Supply' : 'Tax Invoice', L + W / 2, 42, { width: W / 2, align: 'right' });
-  if (inv.status === 'Paid' || inv.status === 'Cancelled')
+  doc.font('Helvetica-Bold').fontSize(16).fillColor(head).text(opts.quote ? 'Quotation' : inv.supply_type === 'none' ? 'Bill of Supply' : 'Tax Invoice', L + W / 2, 42, { width: W / 2, align: 'right' });
+  if (!opts.quote && (inv.status === 'Paid' || inv.status === 'Cancelled'))
     doc.fontSize(10).fillColor(inv.status === 'Paid' ? '#107C10' : '#C50F1F').text(inv.status.toUpperCase(), { width: W / 2, align: 'right' });
   doc.font('Helvetica').fontSize(9).fillColor(ink);
-  for (const [k, v] of [['Invoice no', inv.invoice_no], ['Date', d(inv.invoice_date)], ['Due date', d(inv.due_date)], ['Client code', inv.lead_code]])
+  for (const [k, v] of [[opts.quote ? 'Quotation no' : 'Invoice no', inv.invoice_no], ['Date', d(inv.invoice_date)], [opts.quote ? 'Valid until' : 'Due date', d(inv.due_date)], ['Client code', inv.lead_code]])
     doc.text(`${k}:  ${v}`, L + W / 2, doc.y, { width: W / 2, align: 'right' });
   let y = Math.max(leftBottom, doc.y) + 10;
   doc.moveTo(L, y).lineTo(R, y).lineWidth(1.5).strokeColor(head).stroke();
@@ -91,7 +91,7 @@ export async function renderInvoicePdf(detail: { invoice: any; lines: any[] }): 
   if (inv.supply_type === 'intra') totals.push(['CGST', money(inv.cgst)], ['SGST', money(inv.sgst)]);
   if (inv.supply_type === 'inter') totals.push(['IGST', money(inv.igst)]);
   totals.push(['Total (Rs.)', money(inv.total), true]);
-  if (inv.amount_paid > 0 && inv.status !== 'Cancelled') totals.push(['Received', money(inv.amount_paid)], ['Balance due', money(balance), true]);
+  if (!opts.quote && inv.amount_paid > 0 && inv.status !== 'Cancelled') totals.push(['Received', money(inv.amount_paid)], ['Balance due', money(balance), true]);
   let ty = y;
   for (const [k, v, b] of totals) {
     doc.font(b ? 'Helvetica-Bold' : 'Helvetica').fontSize(b ? 10 : 9).fillColor(ink);
@@ -110,6 +110,8 @@ export async function renderInvoicePdf(detail: { invoice: any; lines: any[] }): 
   if (qrPng) { doc.image(qrPng, L, y, { width: 84 }); bx = L + 96; }
   const bank = [s.bank_name && `Bank: ${s.bank_name}`, s.account_name && `A/c name: ${s.account_name}`, s.account_no && `A/c no: ${s.account_no}`,
     s.ifsc && `IFSC: ${s.ifsc}`, s.upi_id && `UPI: ${s.upi_id}`].filter(Boolean) as string[];
+  if (opts.quote) bank.length = 0;
+  if (inv.pay_link_url && balance > 0) bank.push(`Pay online: ${inv.pay_link_url}`);
   if (bank.length) {
     doc.font('Helvetica-Bold').fontSize(8).fillColor(muted).text('PAYMENT DETAILS', bx, y);
     doc.font('Helvetica').fontSize(9).fillColor(ink).text(bank.join('\n'), bx, y + 11, { width: 220 });

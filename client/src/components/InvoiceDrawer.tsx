@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Ban, Download, IndianRupee, Mail, Printer } from 'lucide-react';
+import { Ban, Download, IndianRupee, Link2, Mail, Printer } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '../lib/api';
 import { fmtDate, fmtDateTime } from '../lib/format';
-import { inr, openInvoicePrint, type InvoiceDetail, type PaymentRow } from '../lib/billing';
+import { inr, openInvoicePrint, useBillingMeta, type InvoiceDetail, type PaymentRow } from '../lib/billing';
 import { Drawer, ErrorBox, LoadingTable, Modal, StatusPill } from './ui';
 import { PaymentModal } from './PaymentModal';
 
@@ -23,6 +23,12 @@ export function InvoiceDrawer({ invoiceId, onClose }: { invoiceId: number | null
   });
   const d = q.data;
   const inv = d?.invoice;
+  const bm = useBillingMeta(!!invoiceId);
+  const link = useMutation({
+    mutationFn: () => api<{ url: string }>(`/billing/invoices/${invoiceId}/payment-link`, { method: 'POST', body: {} }),
+    onSuccess: (r) => { navigator.clipboard?.writeText(r.url); toast.success(`Payment link copied: ${r.url}`); qc.invalidateQueries({ queryKey: ['billing', 'invoice', invoiceId] }); },
+    onError: (e: Error) => toast.error(e.message),
+  });
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ['billing'] });
     qc.invalidateQueries({ queryKey: ['tasks'] });
@@ -53,6 +59,11 @@ export function InvoiceDrawer({ invoiceId, onClose }: { invoiceId: number | null
             {inv.status !== 'Cancelled' && (
               <button type="button" className="btn" onClick={() => setEmailOpen(true)}>
                 <Mail size={14} strokeWidth={1.5} /> Email
+              </button>
+            )}
+            {inv.balance > 0 && bm.data?.online_payments && (
+              <button type="button" className="btn" disabled={link.isPending} onClick={() => link.mutate()}>
+                <Link2 size={14} strokeWidth={1.5} /> Payment link
               </button>
             )}
             {inv.balance > 0 && (

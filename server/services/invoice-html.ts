@@ -9,11 +9,11 @@ const esc = (v: unknown) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '
 const money = (n: number) => Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const d = (s?: string | null) => (s ? new Date(s + 'T00:00:00Z').toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '—');
 
-export async function renderInvoiceHtml(detail: { invoice: any; lines: any[]; payments: any[] }, opts: { forEmail?: boolean } = {}) {
+export async function renderInvoiceHtml(detail: { invoice: any; lines: any[]; payments: any[] }, opts: { forEmail?: boolean; quote?: boolean } = {}) {
   const { invoice: inv, lines } = detail;
   const s = billingSettings();
-  const title = inv.supply_type === 'none' ? 'Bill of Supply' : 'Tax Invoice';
-  const balance = inv.status === 'Cancelled' ? 0 : Math.max(0, inv.total - inv.amount_paid);
+  const title = opts.quote ? 'Quotation' : inv.supply_type === 'none' ? 'Bill of Supply' : 'Tax Invoice';
+  const balance = opts.quote || inv.status === 'Cancelled' ? 0 : Math.max(0, inv.total - inv.amount_paid);
   let qr = '';
   if (s.upi_id && balance > 0 && !opts.forEmail) {
     const uri = `upi://pay?pa=${encodeURIComponent(s.upi_id)}&pn=${encodeURIComponent(s.legal_name)}&am=${balance.toFixed(2)}&cu=INR&tn=${encodeURIComponent(inv.invoice_no)}`;
@@ -85,9 +85,9 @@ ${opts.forEmail ? '' : `<div class="bar"><button class="ghost" onclick="window.c
       <h1>${title}</h1>
       ${inv.status === 'Paid' ? '<div class="stamp paid">PAID</div>' : inv.status === 'Cancelled' ? '<div class="stamp cancelled">CANCELLED</div>' : ''}
       <table>
-        <tr><td class="muted">Invoice no</td><td class="mono"><b>${esc(inv.invoice_no)}</b></td></tr>
+        <tr><td class="muted">${opts.quote ? 'Quotation no' : 'Invoice no'}</td><td class="mono"><b>${esc(inv.invoice_no)}</b></td></tr>
         <tr><td class="muted">Date</td><td>${d(inv.invoice_date)}</td></tr>
-        <tr><td class="muted">Due date</td><td>${d(inv.due_date)}</td></tr>
+        <tr><td class="muted">${opts.quote ? 'Valid until' : 'Due date'}</td><td>${d(inv.due_date)}</td></tr>
         <tr><td class="muted">Client code</td><td class="mono">${esc(inv.lead_code)}</td></tr>
       </table>
     </div>
@@ -119,13 +119,15 @@ ${opts.forEmail ? '' : `<div class="bar"><button class="ghost" onclick="window.c
       <tr><td>Taxable value</td><td class="r">${money(inv.subtotal)}</td></tr>
       ${taxRows}
       <tr class="total"><td>Total (₹)</td><td class="r">${money(inv.total)}</td></tr>
-      ${inv.amount_paid > 0 && inv.status !== 'Cancelled' ? `<tr><td>Received</td><td class="r">${money(inv.amount_paid)}</td></tr><tr><td><b>Balance due</b></td><td class="r"><b>${money(balance)}</b></td></tr>` : ''}
+      ${!opts.quote && inv.amount_paid > 0 && inv.status !== 'Cancelled' ? `<tr><td>Received</td><td class="r">${money(inv.amount_paid)}</td></tr><tr><td><b>Balance due</b></td><td class="r"><b>${money(balance)}</b></td></tr>` : ''}
     </table>
   </div>
   <div class="foot">
     <div class="qr">
       ${qr}
-      ${bank ? `<div><div class="label">Payment details</div>${bank}${qr ? '<div class="muted">Scan with any UPI app to pay the balance.</div>' : ''}</div>` : ''}
+      ${bank && !opts.quote ? `<div><div class="label">Payment details</div>${bank}${qr ? '<div class="muted">Scan with any UPI app to pay the balance.</div>' : ''}</div>` : ''}
+      ${!opts.quote && inv.pay_link_url && balance > 0 ? `<div><a href="${esc(inv.pay_link_url)}" style="display:inline-block;padding:8px 16px;border-radius:4px;background:#0A3D91;color:#fff;text-decoration:none;font-weight:600">Pay online (UPI, card, netbanking)</a></div>` : ''}
+      ${opts.quote ? '<div class="muted" style="max-width:360px">Prices are exclusive of government fees unless stated. To accept, reply to this email or accept in the client portal.</div>' : ''}
     </div>
     <div class="sign">For <b>${esc(s.legal_name)}</b><div class="line">Authorised signatory</div></div>
   </div>

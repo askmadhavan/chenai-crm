@@ -1,6 +1,7 @@
 // Billing: GST tax invoices, payment receipts, client ledger and ageing.
 // Invoices are the source of truth for money; each task's payment_status / invoice fields are kept in step so the
 // existing task views, reminders and dashboards keep working.
+import { emit, notify } from './events.ts';
 import { all, get, getSetting, insert, nextSeq, run, setSetting, tx, update } from '../db.ts';
 import { bad, notFound } from '../http.ts';
 import { DEFAULT_SAC, GST_RATES, PAYMENT_MODES } from '../constants.ts';
@@ -83,7 +84,7 @@ export function unbilledTasks(clientId?: number, includeNoFee = !!clientId) {
     ORDER BY c.name, t.completed_at DESC`, clientId ? [clientId] : []);
 }
 
-function computeTotals(lines: { amount: number; gst_rate: number }[], supply: 'intra' | 'inter' | 'none') {
+export function computeTotals(lines: { amount: number; gst_rate: number }[], supply: 'intra' | 'inter' | 'none') {
   let subtotal = 0, cgst = 0, sgst = 0, igst = 0;
   const taxes = lines.map((l) => {
     subtotal += l.amount;
@@ -150,6 +151,9 @@ export function createInvoice(b: any, userId: number) {
     });
     lines.forEach((l, i) => insert('invoice_lines', { invoice_id: id, ...l, tax: totals.taxes[i] }));
     syncTasks(id, userId);
+    const inv = get('SELECT * FROM invoices WHERE id = ?', [id]);
+    emit('invoice.created', { id, invoice_no: inv.invoice_no, client_id: clientId, client_name: client.name, invoice_date: inv.invoice_date, due_date: inv.due_date,
+      subtotal: inv.subtotal, cgst: inv.cgst, sgst: inv.sgst, igst: inv.igst, total: inv.total, lines });
     return id;
   });
 }
@@ -199,9 +203,10 @@ export function cancelInvoice(invoiceId: number, reason: string, userId: number)
     update('invoices', invoiceId, { status: 'Cancelled', cancel_reason: reason.slice(0, 300), updated_at: new Date().toISOString() });
     syncTasks(invoiceId, userId);
   });
+  emit('invoice.cancelled', { id: invoiceId, invoice_no: inv.invoice_no, client_id: inv.client_id, reason });
 }
 
-export function recordPayment(b: any, userId: number) {
+export function recordPayment(b: any, userId: number | null) {
   const s = billingSettings();
   const amount = r2(Number(b.amount));
   if (!(amount > 0)) throw bad('Enter the amount received');
@@ -231,6 +236,12 @@ export function recordPayment(b: any, userId: number) {
       note: b.note ? String(b.note).slice(0, 300) : null, created_by: userId,
     });
     if (invoiceId) { refreshInvoice(invoiceId); syncTasks(invoiceId, userId); }
+    const p = get(`SELECT p.*, c.name AS client_name, c.assigned_to, i.invoice_no, i.created_by AS invoice_by, i.status AS invoice_status
+      FROM payments p JOIN clients c ON c.id = p.client_id LEFT JOIN invoices i ON i.id = p.invoice_id WHERE p.id = ?`, [id]);
+    emit('payment.received', { id, receipt_no: p.receipt_no, client_id: p.client_id, client_name: p.client_name, invoice_id: p.invoice_id, invoice_no: p.invoice_no,
+      invoice_status: p.invoice_status, amount: p.amount, paid_on: p.paid_on, mode: p.mode, reference: p.reference });
+    notify([p.assigned_to, p.invoice_by], { kind: 'payment', title: `Payment received: ₹${Number(p.amount).toLocaleString('en-IN')} from ${p.client_name}`,
+      body: `${p.receipt_no}${p.invoice_no ? ` · ${p.invoice_no} ${String(p.invoice_status).toLowerCase()}` : ' · on account'}`, link: `/clients/${p.client_id}?tab=billing` }, userId);
     return id;
   });
 }

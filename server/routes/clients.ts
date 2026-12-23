@@ -1,4 +1,5 @@
 // Sections 2, 3 and 7.5 – client master, directors, group structure, portal logins, individual client dashboard.
+import { emit, notify } from '../services/events.ts';
 import { Router, type Request } from 'express';
 import { all, get, insert, run, update, tx } from '../db.ts';
 import {
@@ -61,6 +62,8 @@ export function createClient(b: any, user: SessionUser, from?: { leadId: number;
     if (Array.isArray(b.groups)) for (const g of b.groups) if (str(g?.name)) saveGroup(id, g);
     if (bool(b.gst_registered)) for (const rt of ['GSTR-1', 'GSTR-3B']) run('INSERT OR IGNORE INTO client_gst_types VALUES (?,?)', [id, rt]);
     audit(user.id, 'client.create', 'client', id, { lead_code: origin.leadCode });
+    emit('client.created', { id, lead_code: origin.leadCode, name: b.name, entity_type: b.entity_type, pan: b.pan ?? null, gstin: b.gstin ?? null });
+    if (int(b.assigned_to)) notify([int(b.assigned_to)], { kind: 'client', title: `New client assigned to you: ${b.name}`, link: `/clients/${id}` }, user.id);
     return id;
   });
 }
@@ -341,4 +344,27 @@ clients.post('/:id/followups', (req: Request, res) => {
   const fid = insert('followups', { client_id: id, task_id: int(req.body.task_id), fy: str(req.body.fy, 7), topic: str(req.body.topic, 60),
     note: str(req.body.note, 2000), user_id: req.user!.id });
   res.status(201).json({ id: fid });
+});
+
+/** Bulk: change owner / intern / ITR preparer for many clients at once. */
+clients.post('/bulk', requirePerm('edit'), (req, res) => {
+  const b = req.body || {};
+  const ids: number[] = Array.isArray(b.ids) ? [...new Set<number>(b.ids.map(Number).filter(Boolean))].slice(0, 1000) : [];
+  if (!ids.length) throw bad('Select at least one client');
+  const fields: Record<string, unknown> = {};
+  for (const k of ['assigned_to', 'assigned_intern', 'itr_preparer'] as const) if (b[k] !== undefined) fields[k] = int(b[k]);
+  if (!Object.keys(fields).length) throw bad('Choose what to change');
+  for (const v of Object.values(fields)) if (v && !get('SELECT 1 FROM users WHERE id = ? AND active = 1', [v])) throw bad('Unknown or inactive user');
+  const s = clientScope(req);
+  let changed = 0;
+  tx(() => {
+    for (const id of ids) {
+      if (!get(`SELECT 1 FROM clients c WHERE c.id = ? AND ${s.sql}`, [id, ...s.params])) continue;
+      update('clients', id, { ...fields, updated_at: new Date().toISOString() });
+      changed++;
+    }
+  });
+  audit(req.user!.id, 'client.bulk_update', 'client', null, { ids, fields }, req.ip);
+  if (fields.assigned_to) notify([fields.assigned_to as number], { kind: 'client', title: `${changed} client${changed === 1 ? '' : 's'} assigned to you by ${req.user!.name}`, link: '/clients' }, req.user!.id);
+  res.json({ changed, skipped: ids.length - changed });
 });
